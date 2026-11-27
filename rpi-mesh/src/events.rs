@@ -9,8 +9,13 @@ use rpi_plugin_sdk::{EventHandlerFn, EventTag};
 use crate::mesh;
 
 rpi_plugin_sdk::event_handler! {
-    fn on_session_shutdown(_event, _user_data) {
-        if let Some(mesh) = mesh::current() {
+    fn on_session_shutdown(_event, user_data) {
+        // The host dispatches SessionShutdown through the OLD snapshot's
+        // registry during a /reload, while the fresh load may already be
+        // initialized. Resolve THIS load from the registered `user_data`
+        // instead of the global slot, or the old load's shutdown would stop
+        // the NEW load's worker (see worker::finish_shutdown).
+        if let Some(mesh) = mesh::borrow_raw(user_data) {
             mesh.request_shutdown();
         }
         0
@@ -52,6 +57,3 @@ rpi_plugin_sdk::event_handler! {
         0
     }
 }
-
-
-

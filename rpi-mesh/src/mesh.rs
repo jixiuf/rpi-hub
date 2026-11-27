@@ -106,6 +106,17 @@ pub struct Mesh {
     host_free: rpi_plugin_sdk::FreeStringFn,
     shutdown: Shutdown,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Raw handle to this load's own `Arc<Mesh>` (one process-lifetime refcount
+    /// handed out at install). The host passes it back verbatim as the
+    /// `user_data` of our lifecycle and event callbacks, letting them address
+    /// THIS load — not whatever load is currently installed. With two loads
+    /// alive during a `/reload` (the fresh one already initialized while the
+    /// old one's shutdown still runs on the host's async plugin-shutdown
+    /// thread), a callback that resolved `current()` would shut down the NEW
+    /// load's worker/backends and unregister its presence: the reloaded
+    /// instance then stops heartbeating, is pruned after ALIVE_MS and shows
+    /// up as 「没有登记的实例」.
+    self_raw: AtomicPtr<c_void>,
     pub replies: Mutex<HashMap<String, ReplyOutcome>>,
     pub last_error: Mutex<Option<String>>,
     /// Capabilities this process can serve, published with every heartbeat.
@@ -126,13 +137,6 @@ pub fn current() -> Option<Arc<Mesh>> {
     cell().lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-/// Drop the reference held by the plugin once its worker has stopped, so the
-/// host can unload the library without leaving callbacks reachable.
-pub fn clear_current() {
-    let mut slot = cell().lock().unwrap_or_else(|p| p.into_inner());
-    *slot = None;
-}
-
 /// Build the mesh and make it current. Any previous worker is stopped first.
 pub fn install(api: &PluginApi) -> Result<Arc<Mesh>, String> {
     let mesh = Arc::new(Mesh::new(api)?);
@@ -140,10 +144,60 @@ pub fn install(api: &PluginApi) -> Result<Arc<Mesh>, String> {
         let mut slot = cell().lock().unwrap_or_else(|p| p.into_inner());
         slot.replace(Arc::clone(&mesh))
     };
+    // One process-lifetime refcount whose raw pointer the host hands back to
+    // this load's lifecycle/event callbacks as `user_data` (see `self_raw`).
+    let raw = Arc::into_raw(Arc::clone(&mesh)) as *mut c_void;
+    mesh.self_raw.store(raw, Ordering::Release);
     if let Some(previous) = previous {
+        // Stop the previous load's worker AND its backends right away. The
+        // worker stop alone is not enough: a previous HOST-intent load keeps
+        // the relay port bound until `finish_shutdown` → `stop_backends`, and
+        // the host may drop the old plugin long after the fresh one is
+        // installed (observed on rpi 0.25.0: the stale serve thread held
+        // :8085 for days, so every post-reload load logged "port busy →
+        // degraded to guest" and never upgraded back). The port must be free
+        // before this load's `Backends::start` binds it.
         previous.request_shutdown();
+        previous.request_stop_backends();
     }
     Ok(mesh)
+}
+
+/// The raw `user_data` this load registers its lifecycle/event callbacks
+/// with: a stable pointer to this load's own `Arc<Mesh>` allocation.
+pub fn self_ptr(mesh: &Arc<Mesh>) -> *mut c_void {
+    mesh.self_raw.load(Ordering::Acquire)
+}
+
+/// Borrow the `Arc<Mesh>` a host callback was registered with, WITHOUT
+/// consuming its refcount: the pointer outlives every callback (it is the
+/// install-time, process-lifetime reference), so callbacks may only peek.
+/// The returned guard derefs to the `Arc`; dropping it does not decrement.
+///
+/// # Safety contract
+/// `ptr` must be a pointer returned by [`self_ptr`] (the host passes
+/// `user_data` back verbatim), and the dylib must still be mapped — both
+/// guaranteed by the host's callback protocol.
+pub fn borrow_raw(ptr: *mut c_void) -> Option<std::mem::ManuallyDrop<Arc<Mesh>>> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: per the contract above the pointer came from `Arc::into_raw`
+    // of a live `Arc<Mesh>`; ManuallyDrop keeps the refcount intact.
+    Some(unsafe { std::mem::ManuallyDrop::new(Arc::from_raw(ptr as *const Mesh)) })
+}
+
+/// Remove `mesh` from the global slot, but ONLY if it is still the installed
+/// load. A `/reload` can overlap this load's shutdown with the next load's
+/// init, and the next load must not be retired by an older shutdown.
+pub fn retire_current(mesh: &Arc<Mesh>) {
+    let mut slot = cell().lock().unwrap_or_else(|p| p.into_inner());
+    if slot
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, mesh))
+    {
+        *slot = None;
+    }
 }
 
 impl Mesh {
@@ -160,7 +214,8 @@ impl Mesh {
         let backends =
             crate::backends::Backends::start(&dir, &config).map_err(|e| e.to_string())?;
         let store = Arc::clone(&backends.proxy);
-        let lease_observer = rpi_mesh_core::lease::LeaseObserver::new(Arc::clone(&store) as Arc<dyn MeshStore>);
+        let lease_observer =
+            rpi_mesh_core::lease::LeaseObserver::new(Arc::clone(&store) as Arc<dyn MeshStore>);
         let host = detect_host();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let pid = std::process::id();
@@ -189,6 +244,7 @@ impl Mesh {
             host_free: api.free_string,
             shutdown: Shutdown::new(),
             worker: Mutex::new(None),
+            self_raw: AtomicPtr::new(std::ptr::null_mut()),
             replies: Mutex::new(HashMap::new()),
             last_error: Mutex::new(None),
             channel_capabilities: Mutex::new(serde_json::json!({})),
@@ -681,6 +737,15 @@ impl Mesh {
             .as_ref()
             .map(|backend| backend.description.clone())
             .unwrap_or_else(|| "closed".to_string())
+    }
+
+    /// Signal the backends to stop without joining (safe to call from any
+    /// thread, including `install()` on the host's init path — see the
+    /// previous-load handling there). Joining stays in [`Self::stop_backends`].
+    pub fn request_stop_backends(&self) {
+        if let Some(backend) = self.backend.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            backend.request_stop();
+        }
     }
 
     /// Stop the tunnel/relay threads that back this node.

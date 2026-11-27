@@ -20,8 +20,8 @@
 mod backends;
 mod commands;
 mod events;
-mod mesh;
 mod intent;
+mod mesh;
 mod suggest;
 mod tools;
 pub mod wechat;
@@ -85,17 +85,34 @@ rpi_plugin_sdk::export_plugin!(|api| {
     }
 
     if let Some(register_event) = api.register_event_handler {
-        for (tag, handler) in events::registry().into_iter().chain(wechat::commands::event_registry()) {
-            let _ = register_event(tag, handler, state.bridge_ptr());
+        // Same user_data rule as the lifecycle hooks above: event handlers
+        // that stop their own load must resolve it from the registered
+        // pointer, never from the global slot (two loads alive mid-reload).
+        let user_data = mesh::self_ptr(&state);
+        for (tag, handler) in events::registry()
+            .into_iter()
+            .chain(wechat::commands::event_registry())
+        {
+            let _ = register_event(tag, handler, user_data);
         }
     }
 
     if let Some(register_lifecycle) = api.register_plugin_lifecycle {
-        let _ = register_lifecycle(worker::begin_shutdown, worker::finish_shutdown, state.bridge_ptr());
+        // Register with THIS load's own Arc<Mesh> as `user_data` (not the
+        // process-global bridge pointer): the host invokes these hooks for an
+        // old load while the fresh one is already current, so every hook must
+        // address its own load (see worker::finish_shutdown).
+        let _ = register_lifecycle(
+            worker::begin_shutdown,
+            worker::finish_shutdown,
+            mesh::self_ptr(&state),
+        );
     }
 
     if let Err(error) = state.register_presence() {
-        mesh::log(&format!("rpi-mesh: presence registration deferred: {error}"));
+        mesh::log(&format!(
+            "rpi-mesh: presence registration deferred: {error}"
+        ));
     }
     state.start_worker();
 

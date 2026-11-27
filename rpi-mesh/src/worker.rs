@@ -13,8 +13,8 @@ use rpi_mesh_core::protocol::{Envelope, EnvelopeKind};
 use rpi_mesh_core::store::Heartbeat;
 use rpi_plugin_sdk::RuntimeActionId;
 
-use crate::mesh::{self, Mesh, ALIVE_MS};
 use crate::intent;
+use crate::mesh::{self, Mesh, ALIVE_MS};
 const HEARTBEAT: Duration = Duration::from_secs(3);
 const DISPATCH: Duration = Duration::from_millis(300);
 const CONTEXT: Duration = Duration::from_secs(15);
@@ -98,7 +98,8 @@ fn register(mesh: &Arc<Mesh>) -> Result<(), String> {
 }
 
 fn refresh_context(mesh: &Arc<Mesh>) {
-    let Ok(result) = mesh.action(RuntimeActionId::GetExecutionContext, serde_json::json!({})) else {
+    let Ok(result) = mesh.action(RuntimeActionId::GetExecutionContext, serde_json::json!({}))
+    else {
         return;
     };
     let mut snapshot = mesh.session_snapshot();
@@ -123,7 +124,10 @@ fn heartbeat(mesh: &Arc<Mesh>) -> bool {
         title: None,
         model: snapshot.model,
     };
-    match mesh.store_dyn().heartbeat(&mesh.node_id, &mesh.epoch, now, &beat) {
+    match mesh
+        .store_dyn()
+        .heartbeat(&mesh.node_id, &mesh.epoch, now, &beat)
+    {
         Ok(alive) => alive,
         Err(error) => {
             mesh::log(&format!("heartbeat failed: {error}"));
@@ -134,7 +138,10 @@ fn heartbeat(mesh: &Arc<Mesh>) -> bool {
 
 fn dispatch(mesh: &Arc<Mesh>) {
     let now = now_ms();
-    let envelopes = match mesh.store_dyn().inbox(&mesh.node_id, now, mesh.inbox_batch()) {
+    let envelopes = match mesh
+        .store_dyn()
+        .inbox(&mesh.node_id, now, mesh.inbox_batch())
+    {
         Ok(envelopes) => envelopes,
         Err(error) => {
             mesh.record_error(format!("mailbox read failed: {error}"));
@@ -149,7 +156,9 @@ fn dispatch(mesh: &Arc<Mesh>) {
                 .as_ref()
                 .is_some_and(|command| command.name == "reload")
         {
-            let _ = mesh.store.ack_envelope(&envelope.id, &mesh.node_id, now_ms());
+            let _ = mesh
+                .store
+                .ack_envelope(&envelope.id, &mesh.node_id, now_ms());
             reply(mesh, &envelope, true, "reloading…".to_string());
             mesh::log("reloading on request");
             let _ = mesh.action(RuntimeActionId::Reload, serde_json::json!({}));
@@ -168,7 +177,10 @@ fn dispatch(mesh: &Arc<Mesh>) {
             EnvelopeKind::Assign => handle_assign(mesh, &envelope, true),
             EnvelopeKind::Unassign => handle_assign(mesh, &envelope, false),
         }
-        if let Err(error) = mesh.store.ack_envelope(&envelope.id, &mesh.node_id, now_ms()) {
+        if let Err(error) = mesh
+            .store
+            .ack_envelope(&envelope.id, &mesh.node_id, now_ms())
+        {
             mesh::log(&format!("ack failed: {error}"));
         }
     }
@@ -353,26 +365,39 @@ fn housekeeping(mesh: &Arc<Mesh>) {
 
 /// Stop accepting work. Must not block or join: the host calls it from a
 /// blocking thread while our FFI calls may still be in flight.
-pub extern "C" fn begin_shutdown(_user_data: *mut std::ffi::c_void) {
-    if let Some(mesh) = mesh::current() {
+///
+/// The host can invoke this for an OLD load after the fresh one is installed
+/// (reload path), so resolve THIS load from the registered `user_data` —
+/// `current()` would shut down the new load (see `finish_shutdown`).
+pub extern "C" fn begin_shutdown(user_data: *mut std::ffi::c_void) {
+    if let Some(mesh) = mesh::borrow_raw(user_data) {
         mesh.request_shutdown();
     }
 }
 
 /// Join the worker. Returning nonzero makes the host keep the library mapped
 /// forever, so only do that when the worker really could not be stopped.
-pub extern "C" fn finish_shutdown(_user_data: *mut std::ffi::c_void) -> i32 {
-    let Some(mesh) = mesh::current() else {
+///
+/// `user_data` is the pointer THIS load registered with (`mesh::self_ptr`),
+/// and must be used instead of the global `current()`: during a `/reload` the
+/// fresh load has already replaced the global slot by the time the host's
+/// async plugin-shutdown thread runs this hook for the OLD load. Resolving
+/// `current()` here shut down the NEW load's worker/backends and removed its
+/// presence — the reloaded instance stopped heartbeating, got pruned and
+/// vanished from /instances ("没有登记的实例").
+pub extern "C" fn finish_shutdown(user_data: *mut std::ffi::c_void) -> i32 {
+    let Some(mesh) = mesh::borrow_raw(user_data) else {
         return 0;
     };
+    let mesh = &*mesh;
     mesh.request_shutdown();
     mesh.stop_worker();
     let _ = Arc::clone(&mesh.store).unregister_instance(&mesh.node_id, &mesh.epoch);
     mesh.stop_backends();
-    let _ = mesh.action(
-        RuntimeActionId::SetStatus,
-        serde_json::json!({ "key": "mesh", "value": "" }),
-    );
-    mesh::clear_current();
+    // Drop our global slot only if a newer install has not already replaced
+    // us (it would have taken the slot with its own load).
+    mesh::retire_current(mesh);
+    // The install-time refcount in `self_raw` keeps this `Arc` alive for the
+    // whole process; retire our borrowed one without decrementing it.
     0
 }

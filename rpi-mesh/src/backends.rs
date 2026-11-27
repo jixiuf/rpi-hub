@@ -134,6 +134,16 @@ impl Backends {
         })
     }
 
+    /// Signal the host-negotiator thread to exit WITHOUT joining: `install()`
+    /// calls this for the previous load while the fresh one is initializing,
+    /// possibly from a thread that must not block (and the negotiator may be
+    /// inside `serve()`'s accept loop or a degraded-state retry sleep). Both
+    /// poll `stop` (100 ms / ≤5 s) and finish on their own; the actual join
+    /// stays in [`Self::shutdown`], which stays idempotent afterwards.
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(join) = self.join.take() {
