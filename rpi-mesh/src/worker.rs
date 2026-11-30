@@ -53,9 +53,29 @@ pub fn run(mesh: Arc<Mesh>) {
         }
         if now >= next_beat {
             if !heartbeat(&mesh) {
-                // The epoch is stale: a `/reload` replaced this plugin load.
-                mesh::log("worker stopping: presence epoch superseded");
-                break;
+                // The UPDATE matched no row. Two possible causes: a `/reload`
+                // replaced this load (its epoch is registered — this worker
+                // must die), or the row was PRUNED on the host side (a relay
+                // outage longer than ALIVE_MS, a host restart — this worker
+                // must re-register and carry on). Distinguish by asking for
+                // the row itself: gone -> heal, present-but-other-epoch ->
+                // stale.
+                match mesh.store_dyn().get_instance(&mesh.node_id) {
+                    Ok(Some(_)) => {
+                        mesh::log("worker stopping: presence epoch superseded");
+                        break;
+                    }
+                    Ok(None) => {
+                        mesh::log("presence row pruned — re-registering");
+                        if let Err(error) = mesh.reregister_presence() {
+                            mesh::log(&format!("re-register failed: {error}"));
+                        }
+                    }
+                    Err(error) => {
+                        // Transient store failure: keep beating, it may heal.
+                        mesh::log(&format!("presence lookup failed: {error}"));
+                    }
+                }
             }
             next_beat = now + HEARTBEAT;
         }

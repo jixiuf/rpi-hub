@@ -42,12 +42,27 @@ pub fn spawn(mesh: Arc<Channel>) -> std::thread::JoinHandle<()> {
 /// and a publish from the mesh plugin can never wake the wechat plugin's
 /// threads. Honest polling at this cadence replaces the (dead) signal
 /// design; it also detects a hand-off faster than the old 5s renew tick.
+///
+/// In relay-guest mode the same read is an HTTP round-trip to the host, so
+/// `holder()` there is cached for [`REMOTE_FACT_TTL`]: the fact poll keeps
+/// its 200ms cadence (bridge-stop checks stay local), while the lease row
+/// itself is re-read at most once per second — a `/use` hand-off is seen
+/// within ~1s instead of ~200ms, still far inside the 5s renew tick.
 pub(crate) const FACT_POLL: Duration = Duration::from_millis(200);
+
+/// Cache window for lease-row reads when the store is remote (each read is
+/// an HTTP round-trip). Local stores read through uncached.
+const REMOTE_FACT_TTL: Duration = Duration::from_secs(1);
 
 fn run(mesh: Arc<Channel>) {
     let renew_period = Duration::from_millis(mesh.config().lease.renew_ms() as u64);
+    let remote_store = mesh.config().remote.role.is_some();
     crate::wechat::channel::log("owner loop started");
     let mut last_renew = Instant::now();
+    // Remote-mode cache for the lease fact: (holder, read instant). Local
+    // stores bypass the cache entirely (reads are free).
+    let mut fact_cache: Option<(Result<Option<rpi_mesh_core::store::LeaseHolder>, String>, Instant)> =
+        None;
     loop {
         if mesh.shutdown().requested() {
             break;
@@ -61,7 +76,19 @@ fn run(mesh: Arc<Channel>) {
         // Fact check every FACT_POLL: is the lease row still ours? One
         // indexed read; catches a `/use` hand-off within 200ms instead of
         // waiting out the renew period.
-        match mesh.lease_owner.holder("wechat") {
+        let holder_fact = if remote_store {
+            match &fact_cache {
+                Some((fact, at)) if at.elapsed() < REMOTE_FACT_TTL => fact.clone(),
+                _ => {
+                    let fact = mesh.lease_owner.holder("wechat");
+                    fact_cache = Some((fact.clone(), Instant::now()));
+                    fact
+                }
+            }
+        } else {
+            mesh.lease_owner.holder("wechat")
+        };
+        match holder_fact {
             Ok(Some(holder)) if holder.owner_node != mesh.node_id() => {
                 mesh.record_error(format!(
                     "wechat: lease lost to {} (generation {})",

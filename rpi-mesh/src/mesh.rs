@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rpi_mesh_core::api::MeshStore;
 use rpi_mesh_core::config::{self, MeshConfig};
@@ -119,6 +119,9 @@ pub struct Mesh {
     self_raw: AtomicPtr<c_void>,
     pub replies: Mutex<HashMap<String, ReplyOutcome>>,
     pub last_error: Mutex<Option<String>>,
+    /// Log-throttle state for [`Self::record_error`]: (last message, last
+    /// logged instant, backoff step 0..=5).
+    error_log: Mutex<(Option<String>, Instant, u8)>,
     /// Capabilities this process can serve, published with every heartbeat.
     /// Written by channel modules at bootstrap (e.g. wechat writes
     /// `{"wechat":{"userId":"…"}}` when credentials exist). Presence rows
@@ -247,6 +250,7 @@ impl Mesh {
             self_raw: AtomicPtr::new(std::ptr::null_mut()),
             replies: Mutex::new(HashMap::new()),
             last_error: Mutex::new(None),
+            error_log: Mutex::new((None, Instant::now(), 0)),
             channel_capabilities: Mutex::new(serde_json::json!({})),
         })
     }
@@ -300,6 +304,15 @@ impl Mesh {
         self.set_name(registered.name);
         self.registered.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Re-run presence registration even though this load already registered
+    /// once. Used by the worker's heal path when the host-side store pruned
+    /// our row (relay outage / host restart): `register_presence` early-returns
+    /// on the `registered` flag, which would silently no-op the heal.
+    pub fn reregister_presence(&self) -> Result<(), String> {
+        self.registered.store(false, Ordering::Release);
+        self.register_presence()
     }
 
     pub fn label(&self) -> String {
@@ -443,9 +456,35 @@ impl Mesh {
         Arc::clone(&self.store) as Arc<dyn MeshStore>
     }
 
+    /// Record an error: always into `last_error`, but LOG it only when it
+    /// changes or after a growing backoff. A relay outage otherwise floods
+    /// mesh.log (heartbeat every 3 s + mailbox every 300 ms, one identical
+    /// line each): first occurrence logs immediately, a repeating identical
+    /// message logs at 1s, 2s, 5s, 15s, then every 30 s.
     pub fn record_error(&self, message: impl Into<String>) {
         let message = message.into();
-        log(&format!("error: {message}"));
+        let mut state = self
+            .error_log
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        let (last_message, last_at, step) = &*state;
+        let same = last_message.as_deref() == Some(message.as_str());
+        let elapsed = now.checked_duration_since(*last_at).unwrap_or_default();
+        let backoff = match step {
+            0 => Duration::ZERO,
+            1 => Duration::from_secs(1),
+            2 => Duration::from_secs(2),
+            3 => Duration::from_secs(5),
+            4 => Duration::from_secs(15),
+            _ => Duration::from_secs(30),
+        };
+        if !same || elapsed >= backoff {
+            log(&format!("error: {message}"));
+            let next_step = if same { (*step).min(5) + 1 } else { 1 };
+            *state = (Some(message.clone()), now, next_step);
+        }
+        drop(state);
         *self.last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
     }
 
