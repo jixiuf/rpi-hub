@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rpi_mesh_core::api::MeshStore;
+use rpi_mesh_core::config::RemoteRole;
 use rpi_mesh_core::now_ms;
 use rpi_mesh_core::protocol::{Envelope, EnvelopeKind};
 use rpi_mesh_core::store::Heartbeat;
@@ -28,12 +29,12 @@ pub fn run(mesh: Arc<Mesh>) {
     // The mesh slot identifies THIS instance and the relay mode. Local mode
     // shows just the full name (instance count carries no actionable info);
     // relay/client append the mode, since cross-machine behavior changes.
-    // 📡 marks cross-machine participation (host serving guests / guest
-    // reaching a host); 🏠 is pure local — no cross-machine fact to announce.
-    let mode_glyph = if mesh.config.remote.role.is_some() {
-        "📡️"
-    } else {
-        "🏠"
+    // 📡 = HOST (serving guests), 📶 = GUEST (reaching a host), 🏠 = pure
+    // local — no cross-machine fact to announce.
+    let mode_glyph = match mesh.config.remote.role {
+        Some(RemoteRole::Host) => "📡️",
+        Some(RemoteRole::Guest) => "📶",
+        None => "🏠",
     };
     mesh.set_status(&format!("{} {mode_glyph}", mesh.label()));
 
