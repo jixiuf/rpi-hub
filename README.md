@@ -28,17 +28,33 @@ rpi-mesh/
 
 ## 安装
 
-```bash
-# 开发：编译 + watch + 热重载（多包 workspace 需要 -P）
-rpi dev -P rpi-mesh
-rpi dev-local -P rpi-mesh      # 只加载本扩展，隔离调试
+预编译安装（推荐，自动按平台选档并校验 SHA-256；需要 rpi 0.33+）：
 
-# 手动安装（macOS 务必先 rm 再 cp：原地覆盖同一 inode 会让新进程
-# 映射到旧的签名页缓存，直接 SIGKILL）
+```bash
+rpi install rpi-mesh --github jixiuf/rpi-mesh
+```
+
+发布归档覆盖 `aarch64-apple-darwin` 与 `x86_64-unknown-linux-gnu`（清单见 Release 资产
+`rpi-extension.json`）；其它平台从源码构建：
+
+```bash
+# 本地构建安装（干净检出即可，SDK 来自 crates.io）
+rpi install --path .
+# 或手动：
 cargo build --release -p rpi-mesh
-rm ~/.rpi/agent/extensions/librpi_mesh.dylib
+rm ~/.rpi/agent/extensions/librpi_mesh.dylib   # macOS 务必先 rm 再 cp：原地覆盖同一 inode
 cp target/release/librpi_mesh.dylib ~/.rpi/agent/extensions/
-# 或 make install
+```
+
+运行时权限与网络说明：插件读写 `~/.rpi/agent/mesh/`（SQLite 状态、配置、日志、微信凭据），
+跨机模式经 TCP 连接 relay（token 认证），微信通道访问 iLink CDN。卸载：
+`rpi uninstall rpi-mesh`（预编译安装），或删除 extensions 目录里的 dylib（手动安装）。
+
+开发工作流：
+
+```bash
+rpi dev -P rpi-mesh            # 编译 + watch + 热重载（多包 workspace 需要 -P）
+rpi dev-local -P rpi-mesh      # 只加载本扩展，隔离调试
 ```
 
 ## 工具（给模型用）
