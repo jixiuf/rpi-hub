@@ -1,7 +1,7 @@
 # 可复用资产调研（rpi-package / 在线目录）
 
-> **注**：本文写于早期；文中 `rpi-hub-core` 即今 `rpi-mesh-core`，`rpi-wechat` 即今
-> `rpi-mesh` 的 wechat 子模块。调研结论（自研协调层、对齐
+> **注**：本文写于早期，文中提到的包名对应现状：核心协调库即 `rpi-mesh-core`，
+> wechat 相关结论对应 `rpi-mesh` 的 wechat 子模块。调研结论（自研协调层、对齐
 > im-message 形状、relay 借鉴 rpi-server）仍然成立。
 
 
