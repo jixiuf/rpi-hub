@@ -1,7 +1,7 @@
 # 可复用资产调研（rpi-package / 在线目录）
 
-> **注**（feat/mesh-redesign 起）：本文写于双插件时期；文中 `rpi-hub-core` 已更名
-> `rpi-mesh-core`，`rpi-wechat` 已并入 `rpi-mesh`。调研结论（自研协调层、对齐
+> **注**：本文写于早期；文中 `rpi-hub-core` 即今 `rpi-mesh-core`，`rpi-wechat` 即今
+> `rpi-mesh` 的 wechat 子模块。调研结论（自研协调层、对齐
 > im-message 形状、relay 借鉴 rpi-server）仍然成立。
 
 
@@ -11,7 +11,7 @@
 
 ## 1. 逐个看
 
-### `rpi-im-message`（3.0k 行，最接近 `rpi-wechat` 的先例）
+### `rpi-im-message`（3.0k 行，最接近本插件 wechat 子模块的先例）
 飞书官方 SDK WebSocket 长连接 + 单工具多 action：
 
 - 配置优先级：`RPI_IM_CONFIG` → 项目 `.rpi/im.json` → `~/.rpi/agent/im.json`；**凭据只在配置/环境，不进工具参数**。
@@ -19,7 +19,7 @@
 - `autoReply` 通过 runtime bridge 把入站消息喂给 agent（正是我们 `SendUserMessage` 的路径）。
 - `cardkit.rs` 做 Markdown→飞书卡片；`sessions.rs` 维护 IM 会话 ↔ rpi 会话映射；`progress.rs` 流式进度。
 
-**复用方式**：不共享代码（协议不同：飞书 SDK WS vs 微信 iLink HTTP 长轮询），但 `rpi-wechat` 的工具形状、
+**复用方式**：不共享代码（协议不同：飞书 SDK WS vs 微信 iLink HTTP 长轮询），但该插件的工具形状、
 配置优先级、队列/超时语义、markdown 分块、autoReply 语义全部对齐它，让生态一致。
 
 ### `rpi-server`（TCP JSONL JSON-RPC 2.0 + token，`rpi --server`）
@@ -56,7 +56,7 @@ HTTP/SSE 与 ACP 前端，负责 `ownsStdio`、监听生命周期、认证（`RP
 
 | 需求 | 决定 |
 | --- | --- |
-| 多实例 presence / 信箱 / 租约 | **自研**（`rpi-hub-core`，SQLite WAL）。没有现成包，且这是本项目的核心价值 |
+| 多实例 presence / 信箱 / 租约 | **自研**（`rpi-mesh-core`，SQLite WAL）。没有现成包，且这是本项目的核心价值 |
 | 跨机传输 | JSON-RPC 2.0 + token 的**约定**借鉴 `rpi-server`，自研 relay（TCP，RPC 可选跑在 HTTP 表单端口；出站方向：办公机连服务器，服务器不反向拨号） |
 | 身份/围栏 | 与 `rpi-node-core` 的 `node_id` + `owner_epoch` 对齐 |
 | 微信通道 | 形状对齐 `rpi-im-message`（动作式工具、配置优先级、有界队列、autoReply）；协议自分块参考 pi-wechat 的 `splitAndFilterMarkdown` |

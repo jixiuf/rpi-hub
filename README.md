@@ -15,18 +15,6 @@ rpi-mesh/
     └── src/wechat/  # 通道实现：iLink 桥、OwnerLoop、手机命令、媒体工具
 ```
 
-> **从旧版本升级**（pi-hub → mesh）：
->
-> 1. 状态目录改名：`mv ~/.rpi/agent/pi-hub ~/.rpi/agent/mesh`，
->    数据库文件随之改名 `mv ~/.rpi/agent/mesh/hub.db ~/.rpi/agent/mesh/mesh.db`。
-> 2. 环境变量改名：`RPI_HUB_DIR`→`RPI_MESH_DIR`、`RPI_HUB_INSTANCE`→`RPI_MESH_INSTANCE`、
->    `RPI_HUB_DEBUG`→`RPI_MESH_DEBUG`（无兼容别名）。
-> 3. 旧双插件时代安装过 `librpi_hub.dylib` / `librpi_wechat.dylib` 的，删除它们——
->    现在只需要 `librpi_mesh.dylib` 一个文件。
->
-> 个人 dots 配置里如果镜像了这份仓库（如 `~/vmacs/dots/rpi/agent/extensions`），那是开发副本；
-> 正式源码以本仓库为准。
-
 ## 核心设计
 
 | 问题 | 解决方式 |

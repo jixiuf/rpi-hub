@@ -1,10 +1,8 @@
 # AGENTS.md
 
 rpi 的多实例协同插件仓库：实例发现、互发消息/指令、任务委派、微信接管的可切换租约。
-**单一插件架构**（feat/mesh-redesign 起）：`rpi-mesh-core`（共享库，无 ABI）+
-`rpi-mesh`（唯一 cdylib 插件，同时拥有 presence/信箱/租约/通道实现）。旧的双插件
-（rpi-hub + rpi-wechat）已删除——双 dylib 各自静态链接 core，进程全局物两份，
-是一整类协调 bug 的根源，见 docs/architecture.md §1。
+**单一插件架构**：`rpi-mesh-core`（共享库，无 ABI）+
+`rpi-mesh`（唯一 cdylib 插件，同时拥有 presence/信箱/租约/通道实现）。
 
 ## 常用命令
 
@@ -39,7 +37,7 @@ rpi dev-local -P rpi-mesh                     # 只加载本扩展，隔离排�
 
 ## 格式化与 lint
 
-本仓库整体不是 fmt-clean 的。改哪个 crate 就只格式化哪个：`cargo fmt -p rpi-hub`，然后用
+本仓库整体不是 fmt-clean 的。改哪个 crate 就只格式化哪个：`cargo fmt -p rpi-mesh`，然后用
 `git diff --stat` 确认没碰别的文件，多余的 fmt-only 改动回退掉。clippy 以 main 为基线，
 不新增告警即可（现存告警不必顺手修）。
 
