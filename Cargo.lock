@@ -1035,7 +1035,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-plugin-sdk"
-version = "0.30.0"
+version = "0.36.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed660993cddbeba070eefb15b79f386b33cf0176a7b667896c4147fb1ed8a904"
 dependencies = [
  "serde_json",
 ]
