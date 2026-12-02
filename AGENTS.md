@@ -10,7 +10,7 @@ rpi 的多实例协同插件仓库：实例发现、互发消息/指令、任务
 
 ```bash
 cargo build -p rpi-mesh                       # 插件 dylib
-cargo test -p rpi-mesh-core -p rpi-mesh --locked # 单测（61 core + 27 plugin）
+cargo test -p rpi-mesh-core -p rpi-mesh --locked # 单测（66 core + 25 plugin）
 scripts/smoke.sh <rpi 二进制路径>              # 真宿主端到端（全绿）
 rpi dev -P rpi-mesh                           # 编译 + watch + 自动 reload
 rpi dev-local -P rpi-mesh                     # 只加载本扩展，隔离排查

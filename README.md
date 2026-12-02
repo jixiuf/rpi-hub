@@ -2,8 +2,7 @@
 
 rpi 的多实例协同：实例发现、互相发消息/任务委派，以及「哪个实例接微信」的可切换租约。
 **单一插件**（`rpi-mesh`）：一个 rpi 进程里，presence、信箱、租约、微信通道都在同一个
-dylib 里——旧的双插件（rpi-hub + rpi-wechat）各自静态链接 core，进程全局物两份，
-是一整类协调 bug 的根源（跨 dylib 信号失效、双身份、双 footer 写者）。
+dylib 里。
 
 设计目标来自实际用法：**一台办公机 + 一台服务器**；两台机器网络/环境不同，部分调研必须
 交给位于对应网络里的实例完成；微信同一时刻只能接一个实例，但接管者要能切换。
@@ -16,11 +15,14 @@ rpi-mesh/
     └── src/wechat/  # 通道实现：iLink 桥、OwnerLoop、手机命令、媒体工具
 ```
 
-> **目录迁移**（pi-hub → mesh）：新版本使用 `~/.rpi/agent/mesh`（`mesh.db`）。
-> 从旧布局升级请手动迁移一次：
-> `mv ~/.rpi/agent/pi-hub ~/.rpi/agent/mesh && mv ~/.rpi/agent/mesh/hub.db ~/.rpi/agent/mesh/mesh.db`
-> 环境变量改名：`RPI_HUB_DIR`→`RPI_MESH_DIR`、`RPI_HUB_INSTANCE`→`RPI_MESH_INSTANCE`、
-> `RPI_HUB_DEBUG`→`RPI_MESH_DEBUG`（无兼容别名，按当前要求）。
+> **从旧版本升级**（pi-hub → mesh）：
+>
+> 1. 状态目录改名：`mv ~/.rpi/agent/pi-hub ~/.rpi/agent/mesh`，
+>    数据库文件随之改名 `mv ~/.rpi/agent/mesh/hub.db ~/.rpi/agent/mesh/mesh.db`。
+> 2. 环境变量改名：`RPI_HUB_DIR`→`RPI_MESH_DIR`、`RPI_HUB_INSTANCE`→`RPI_MESH_INSTANCE`、
+>    `RPI_HUB_DEBUG`→`RPI_MESH_DEBUG`（无兼容别名）。
+> 3. 旧双插件时代安装过 `librpi_hub.dylib` / `librpi_wechat.dylib` 的，删除它们——
+>    现在只需要 `librpi_mesh.dylib` 一个文件。
 >
 > 个人 dots 配置里如果镜像了这份仓库（如 `~/vmacs/dots/rpi/agent/extensions`），那是开发副本；
 > 正式源码以本仓库为准。
@@ -51,10 +53,6 @@ cp target/release/librpi_mesh.dylib ~/.rpi/agent/extensions/
 # 或 make install
 ```
 
-> 升级自旧双插件（rpi-hub + rpi-wechat）：先删掉
-> `~/.rpi/agent/extensions/librpi_hub.dylib` 与 `librpi_wechat.dylib`（旧双插件），
-> 否则旧插件会与新 mesh 在同一进程并存（schema v1/v2 混跑）。
-
 ## 工具（给模型用）
 
 | 工具 | 作用 |
@@ -65,8 +63,8 @@ cp target/release/librpi_mesh.dylib ~/.rpi/agent/extensions/
 | `mesh_switch` | 把某个渠道（默认 `wechat`）的接管切到目标实例 |
 | `mesh_start` | 启动新实例（缺省本机；指定另一实例名则在它所在的机器上启动） |
 | `mesh_stop` | 停止实例（本机或远端自动路由） |
-| `mesh_cmd` | 在另一实例上执行管理指令（status/model/thinking/name/stop/reload） |
-|  | 对应斜杠命令：`/cmd <实例> <指令>`，TUI 与手机端均可 |
+| `mesh_cmd` | 在另一实例上执行管理指令：`status` / `model <id>` / `thinking <级别>` / `name <文本>` / `stop`（中止当前生成）/ `reload` / `spawn <目录>` / `terminate <实例>`。会话类指令（new/fork/switch）不支持远程执行 |
+|  | 对应斜杠命令：`/cmd <实例> <指令>`，TUI 与微信手机端均可；日常用 `mesh_start`/`mesh_stop` 更直接，mesh_cmd 与之等价 |
 | `send_image_to_wechat` / `send_file_to_wechat` | 微信媒体外发（iLink CDN 加密上传） |
 
 ## 斜杠命令
@@ -83,7 +81,8 @@ cp target/release/librpi_mesh.dylib ~/.rpi/agent/extensions/
 /stop <实例|编号>           停止本机实例的 tmux（租约自动交还）
 /stop <实例>:<实例|编号>    跨机：在该实例所在机器上停止目标实例
 /cmd <实例> <指令>          跨机管理指令：status / model [id] / thinking <级别> /
-                            name <文本> / stop / reload（会话类指令不支持跨机）
+                            name <文本> / stop / reload / spawn <目录> / terminate <实例>
+                            （会话类指令不支持跨机）
 /mesh relay|client|local|token|status（跨机组网与管理）
 /wechat login|start|stop|status
 ```
@@ -230,7 +229,7 @@ mesh.db 里的两类敏感数据在落盘前用 **AES-256-GCM** 加密：微信 
 ## 验证
 
 ```bash
-cargo test -p rpi-mesh-core -p rpi-mesh --locked   # 61 core + 25 mesh 单测
+cargo test -p rpi-mesh-core -p rpi-mesh --locked   # 66 core + 25 mesh 单测
 scripts/smoke.sh /path/to/rpi                      # 单机端到端：presence/重名/租约//use//ask 信箱
 RELAY_PORT=8085 scripts/smoke-relay.sh HOST        # 跨机 relay 实测
 ```
