@@ -89,6 +89,22 @@ cp target/release/librpi_mesh.dylib ~/.rpi/agent/extensions/
 
 `/msg` `/ask` `/use` `/stop` `/start` `/cmd` 都注册了参数建议（宿主 `register_argument_suggester`）。
 
+## 实例与 tmux
+
+实例 = 一个 tmux 窗口/会话里跑的 `rpi` 进程，`/start` `/stop` 的完整语义：
+
+- **宿主本身在 tmux 里**（日常使用）：`/start` 在**当前会话开一个新窗口**（窗口名 = 目录名），
+  新实例与你在同一个 tmux 会话里，Ctrl-b n 即可切换。
+- **宿主不在 tmux 里**（如 `rpi -c`、脚本）：`/start` 创建**独立 detached 会话**
+  `<prefix>-<目录名>`（缺省前缀 `rpi`，被占用则 `-2`、`-3` 递增；可配
+  `instanceSpawn.sessionPrefix`）。
+- **`/stop`** 关掉目标实例所在的 tmux 窗口/会话；它持有的微信租约按 TTL 自动流转。
+- 启动命令与 tmux 二进制都可在 config.json 的 `instanceSpawn` 段改
+  （`command` / `tmuxCommand`）；`"mode": "none"` 彻底禁用本机 `/start`。
+- **relay 机器的常驻实例**：用一个 while 循环保活（进程退出 5s 内自动拉起），
+  这也是部署脚本重启扩展的方式：
+  `while true; do RPI_MESH_INSTANCE=relay rpi --session-dir ~/mesh-relay/sessions; sleep 5; done`
+
 ## 典型用法
 
 两台机器：本机 `office`（办公室）、远端 `home@server`（机房，专职常驻实例）。
