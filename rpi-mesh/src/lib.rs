@@ -32,7 +32,7 @@ pub use mesh::install;
 use rpi_plugin_sdk::StbStringRef;
 
 rpi_plugin_sdk::export_plugin!(|api| {
-    let mesh = match install(&api) {
+    let mesh = match install(api) {
         Ok(mesh) => Ok(mesh),
         Err(error) => {
             mesh::log(&format!("rpi-mesh disabled: {error}"));
@@ -43,12 +43,12 @@ rpi_plugin_sdk::export_plugin!(|api| {
     let mut status = 0;
     let channel = wechat::channel::Channel::new(std::sync::Arc::clone(&state));
 
-    if let Err(error) = tools::register(&state, &api) {
+    if let Err(error) = tools::register(&state, api) {
         mesh::log(&format!("rpi-mesh: tools not registered: {error}"));
         status = 1;
     }
     // Media tools from the wechat module.
-    if let Err(error) = wechat::outbound::register(&channel, &api) {
+    if let Err(error) = wechat::outbound::register(&channel, api) {
         mesh::log(&format!("rpi-mesh: media tools not registered: {error}"));
         status = 1;
     }

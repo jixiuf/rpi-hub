@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{serve, Endpoint, RemoteStore, Token};
-use std::path::PathBuf;
 use crate::api::MeshStore;
 use crate::protocol::Envelope;
 use crate::store::{Claim, Heartbeat, InstanceRecord, Store};
@@ -95,7 +94,9 @@ fn relay_round_trips_presence_leases_and_mailbox() {
     let client = relay.client();
     let now = 1_000_000;
 
-    let registered = client.register_instance(&record("n1", "home", now), ALIVE).unwrap();
+    let registered = client
+        .register_instance(&record("n1", "home", now), ALIVE)
+        .unwrap();
     assert_eq!(registered.name, "home");
 
     assert!(client
@@ -123,9 +124,7 @@ fn relay_round_trips_presence_leases_and_mailbox() {
             expires_at: now + TTL
         }
     );
-    assert!(client
-        .check_lease("wechat", "n1", 1, now + 1)
-        .unwrap());
+    assert!(client.check_lease("wechat", "n1", 1, now + 1).unwrap());
     assert!(client.lease_holder("wechat").unwrap().is_some());
 
     let envelope = Envelope::text("n1", "home", "n2", "hello", now).unwrap();
@@ -148,8 +147,10 @@ fn a_second_node_is_fenced_by_the_relay_lease() {
     let b = relay.client();
     let now = 1_000_000;
 
-    a.register_instance(&record("n1", "home", now), ALIVE).unwrap();
-    b.register_instance(&record("n2", "models", now), ALIVE).unwrap();
+    a.register_instance(&record("n1", "home", now), ALIVE)
+        .unwrap();
+    b.register_instance(&record("n2", "models", now), ALIVE)
+        .unwrap();
 
     assert!(matches!(
         a.claim_lease("wechat", "n1", "home", now, TTL).unwrap(),
@@ -186,7 +187,10 @@ fn a_missing_relay_surfaces_a_clear_error() {
         Token::from_hex(&"ab".repeat(16)).unwrap(),
     );
     let error = client.list_instances(0, ALIVE).unwrap_err();
-    assert!(error.to_string().contains("cannot reach the mesh relay"), "{error}");
+    assert!(
+        error.to_string().contains("cannot reach the mesh relay"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -96,7 +96,6 @@ impl LeaseConfig {
     }
 }
 
-
 /// The instance's networking intent. Absent = pure local (no cross-machine).
 /// `host` = serve the shared mesh.db for guests; `guest` = all state lives on
 /// a host reached through `connect`.
@@ -394,7 +393,10 @@ mod tests {
         assert_eq!(config.instance_spawn.mode, SpawnMode::Auto);
         // An unknown old spelling does not load — and the loader's broken-file
         // path then falls back to defaults, which is the correct behavior.
-        assert!(serde_json::from_str::<MeshConfig>(r#"{"instanceSpawn": {"mode": "current"}}"#).is_err());
+        assert!(
+            serde_json::from_str::<MeshConfig>(r#"{"instanceSpawn": {"mode": "current"}}"#)
+                .is_err()
+        );
     }
 
     #[test]

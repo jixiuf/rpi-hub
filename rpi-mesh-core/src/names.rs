@@ -54,7 +54,8 @@ pub fn base_name(name: &str) -> String {
         let Some((head, tail)) = current.rsplit_once('-') else {
             return current;
         };
-        let shorten = !tail.is_empty() && tail.len() <= 7 && tail.chars().all(|c| c.is_ascii_digit());
+        let shorten =
+            !tail.is_empty() && tail.len() <= 7 && tail.chars().all(|c| c.is_ascii_digit());
         if shorten {
             current = head.to_string();
         } else {

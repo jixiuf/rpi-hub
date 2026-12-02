@@ -5,7 +5,7 @@ use crate::api::MeshStore;
 use crate::protocol::Envelope;
 use crate::store::{Claim, Store};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +23,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn start_http_relay(dir: &PathBuf, port: u16) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+fn start_http_relay(dir: &Path, port: u16) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let store = Arc::new(Store::open(dir).unwrap());
     let endpoint = Endpoint::Tcp("127.0.0.1".into(), port);
     let token = Token::from_hex(TOKEN_HEX).unwrap();
@@ -129,11 +129,8 @@ fn http_mode_round_trips_and_enforces_auth() {
     assert!(response["result"].is_array());
 
     // The client transport speaks the same protocol.
-    let client = RemoteStore::with_http(
-        Endpoint::Tcp("127.0.0.1".into(), port),
-        token.clone(),
-        true,
-    );
+    let client =
+        RemoteStore::with_http(Endpoint::Tcp("127.0.0.1".into(), port), token.clone(), true);
     let registered = client
         .register_instance(
             &crate::store::InstanceRecord {
@@ -144,7 +141,7 @@ fn http_mode_round_trips_and_enforces_auth() {
                 cwd: "/work".into(),
                 role: "normal".into(),
                 channels: serde_json::json!({}),
-        epoch: "e1".into(),
+                epoch: "e1".into(),
                 session_id: None,
                 title: None,
                 model: None,
@@ -181,12 +178,7 @@ fn a_foreign_http_server_is_untouched_in_shared_deployments() {
     let port = 29532;
     let (stop, handle) = start_http_relay(&dir, port);
     wait_port(port);
-    let (status, body) = post(
-        port,
-        "/",
-        Some(TOKEN_HEX),
-        "GET / HTTP/1.1",
-    );
+    let (status, body) = post(port, "/", Some(TOKEN_HEX), "GET / HTTP/1.1");
     assert_eq!(status, 404);
     assert_eq!(body, b"not found");
     stop.store(true, Ordering::SeqCst);

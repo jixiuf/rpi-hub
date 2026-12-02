@@ -90,7 +90,8 @@ fn build_suggestions(request: &str) -> Option<serde_json::Value> {
                 if let Some(v) = row.get("value").and_then(|v| v.as_str()) {
                     row["value"] = serde_json::json!(format!("{v}:"));
                     if let Some(label) = row.get("label").and_then(|l| l.as_str()) {
-                        row["label"] = serde_json::json!(format!("{label} — 跨机启动（选中后输目录）"));
+                        row["label"] =
+                            serde_json::json!(format!("{label} — 跨机启动（选中后输目录）"));
                     }
                 }
                 row

@@ -6,9 +6,9 @@
 //! There is no second dylib, so there are no cross-dylib coordination traps.
 
 pub mod bridge;
+pub mod channel;
 pub mod commands;
 pub mod error;
-pub mod channel;
 pub mod ilink;
 pub mod media;
 pub mod outbound;

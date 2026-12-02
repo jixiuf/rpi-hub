@@ -1,0 +1,75 @@
+name: Extension checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check -p rpi-mesh-core -p rpi-mesh
+      - run: cargo test --locked -p rpi-mesh-core -p rpi-mesh
+      - run: cargo clippy --locked -p rpi-mesh-core -p rpi-mesh --all-targets --no-deps -- -D warnings
+
+  # Catalog smoke: load the freshly built dylib with a real rpi host and
+  # assert the plugin registers (tools visible via /instances output path).
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install rpi host (official installer)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh | sh
+          echo "$HOME/.rpi/bin" >> "$GITHUB_PATH"
+      - name: Install sqlite3 (smoke dependency)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q sqlite3
+      - run: cargo build --release --locked -p rpi-mesh
+      - name: Load smoke
+        shell: bash
+        run: |
+          HOST_BIN="$(command -v rpi || true)"
+          if [ -z "$HOST_BIN" ] && [ -x "$HOME/.rpi/bin/rpi" ]; then
+            HOST_BIN="$HOME/.rpi/bin/rpi"
+          fi
+          echo "using host: $HOST_BIN"
+          bash scripts/smoke.sh "$HOST_BIN"

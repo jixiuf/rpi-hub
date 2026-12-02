@@ -88,8 +88,8 @@ impl Token {
         let expected = &self.0;
         let same_len = provided.len() == expected.len();
         let mut diff: u8 = if same_len { 0 } else { 1 };
-        for index in 0..expected.len() {
-            diff |= expected[index] ^ provided.get(index).copied().unwrap_or(0);
+        for (index, byte) in expected.iter().enumerate() {
+            diff |= byte ^ provided.get(index).copied().unwrap_or(0);
         }
         diff == 0
     }
@@ -136,7 +136,11 @@ struct Response {
 }
 
 /// Execute one relay request against the local store.
-pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result::Result<Value, String> {
+pub fn dispatch(
+    store: &Store,
+    method_name: &str,
+    params: Value,
+) -> std::result::Result<Value, String> {
     macro_rules! args {
         ($ty:ty) => {
             serde_json::from_value::<$ty>(params).map_err(|e| format!("bad params: {e}"))?
@@ -146,7 +150,11 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
     let result = match method_name {
         method::REGISTER => {
             let args = args!(api::RegisterParams);
-            serde_json::to_value(store.register_instance(&args.record, args.alive_ms).map_err(|e| e.to_string())?)
+            serde_json::to_value(
+                store
+                    .register_instance(&args.record, args.alive_ms)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         method::HEARTBEAT => {
             let args = args!(api::HeartbeatParams);
@@ -166,7 +174,11 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
         }
         method::GET => {
             let args = args!(api::NodeParams);
-            serde_json::to_value(store.get_instance(&args.node_id).map_err(|e| e.to_string())?)
+            serde_json::to_value(
+                store
+                    .get_instance(&args.node_id)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         method::UNREGISTER => {
             let args = args!(api::UnregisterParams);
@@ -208,12 +220,7 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
             let args = args!(api::CheckParams);
             serde_json::to_value(
                 store
-                    .check_lease(
-                        &args.capability,
-                        &args.node_id,
-                        args.generation,
-                        args.now,
-                    )
+                    .check_lease(&args.capability, &args.node_id, args.generation, args.now)
                     .map_err(|e| e.to_string())?,
             )
         }
@@ -241,12 +248,20 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
         }
         method::HOLDER => {
             let args = args!(api::CapabilityParams);
-            serde_json::to_value(store.lease_holder(&args.capability).map_err(|e| e.to_string())?)
+            serde_json::to_value(
+                store
+                    .lease_holder(&args.capability)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         method::LEASES => serde_json::to_value(store.list_leases().map_err(|e| e.to_string())?),
         method::SEND => {
             let args = args!(api::SendParams);
-            serde_json::to_value(store.send_envelope(&args.envelope).map_err(|e| e.to_string())?)
+            serde_json::to_value(
+                store
+                    .send_envelope(&args.envelope)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         method::INBOX => {
             let args = args!(api::InboxParams);
@@ -266,7 +281,11 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
         }
         method::SEEN => {
             let args = args!(api::SeenParams);
-            serde_json::to_value(store.mark_seen(&args.id, args.now).map_err(|e| e.to_string())?)
+            serde_json::to_value(
+                store
+                    .mark_seen(&args.id, args.now)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         method::PRUNE => {
             let args = args!(api::PruneParams);
@@ -293,7 +312,10 @@ pub fn dispatch(store: &Store, method_name: &str, params: Value) -> std::result:
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let state = params.get("state").cloned().unwrap_or(serde_json::Value::Null);
+            let state = params
+                .get("state")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             store.set_channel_state(&capability, &state);
             serde_json::to_value(true)
         }
@@ -324,7 +346,9 @@ impl Endpoint {
             .ok_or_else(|| MeshError::invalid(format!("endpoint {text:?} must be host:port")))?;
         let host = host.trim_start_matches('[').trim_end_matches(']');
         if host.is_empty() {
-            return Err(MeshError::invalid(format!("endpoint {text:?} needs a host")));
+            return Err(MeshError::invalid(format!(
+                "endpoint {text:?} needs a host"
+            )));
         }
         let port: u16 = port
             .parse()
@@ -335,7 +359,9 @@ impl Endpoint {
     pub fn is_loopback(&self) -> bool {
         match self {
             Endpoint::Unix(_) => true,
-            Endpoint::Tcp(host, _) => host == "localhost" || host == "::1" || host.starts_with("127."),
+            Endpoint::Tcp(host, _) => {
+                host == "localhost" || host == "::1" || host.starts_with("127.")
+            }
         }
     }
 }
@@ -555,21 +581,21 @@ fn handle_connection(stream: Stream, store: Arc<Store>, token: &Token) -> std::i
     // relay sends "POST /mesh-rpc HTTP/1.1" as its first frame. Say so
     // instead of a bare auth failure the user cannot diagnose.
     if line.starts_with("POST ") || line.starts_with("GET ") {
-        log(&format!(
-            "protocol mismatch: an HTTP-mode client connected to a line-protocol relay (relay http=false?); connection dropped"
-        ));
+        log("protocol mismatch: an HTTP-mode client connected to a line-protocol relay (relay http=false?); connection dropped");
         return Ok(());
     }
-    let authorized = serde_json::from_str::<Request>(&line).ok().and_then(|request| {
-        if request.method != AUTH_METHOD {
-            return None;
-        }
-        request
-            .params
-            .get("token")
-            .and_then(|v| v.as_str())
-            .map(|provided| token.matches(provided))
-    });
+    let authorized = serde_json::from_str::<Request>(&line)
+        .ok()
+        .and_then(|request| {
+            if request.method != AUTH_METHOD {
+                return None;
+            }
+            request
+                .params
+                .get("token")
+                .and_then(|v| v.as_str())
+                .map(|provided| token.matches(provided))
+        });
     if authorized != Some(true) {
         let response = Response {
             id: serde_json::from_str::<Request>(&line)
@@ -655,12 +681,10 @@ fn handle_http_connection(
         if request.path != MESH_HTTP_PATH {
             status = "404 Not Found";
             body = b"not found".to_vec();
-        } else if !token.matches(&request.auth.as_deref().unwrap_or("")) {
+        } else if !token.matches(request.auth.as_deref().unwrap_or("")) {
             status = "401 Unauthorized";
             body = b"authentication required".to_vec();
-            log(&format!(
-                "http: authentication failed — token missing or different on the client machine"
-            ));
+            log("http: authentication failed — token missing or different on the client machine");
         } else {
             let response = match serde_json::from_slice::<Request>(&request.body) {
                 Ok(request) => match dispatch(&store, &request.method, request.params) {
@@ -682,9 +706,8 @@ fn handle_http_connection(
                 },
             };
             status = "200 OK";
-            body = serde_json::to_vec(&response).unwrap_or_else(|_| {
-                br#"{"id":0,"error":"cannot serialize response"}"#.to_vec()
-            });
+            body = serde_json::to_vec(&response)
+                .unwrap_or_else(|_| br#"{"id":0,"error":"cannot serialize response"}"#.to_vec());
         }
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
@@ -785,7 +808,6 @@ pub struct RemoteStore {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
 
 impl std::fmt::Debug for RemoteStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1019,7 +1041,8 @@ impl RemoteStore {
     }
 
     fn typed<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
-        serde_json::from_value(value).map_err(|e| MeshError::invalid(format!("bad relay result: {e}")))
+        serde_json::from_value(value)
+            .map_err(|e| MeshError::invalid(format!("bad relay result: {e}")))
     }
 }
 
@@ -1174,12 +1197,7 @@ impl MeshStore for RemoteStore {
         Self::typed(value)
     }
 
-    fn release_lease(
-        &self,
-        capability: &str,
-        node_id: &str,
-        generation: i64,
-    ) -> Result<bool> {
+    fn release_lease(&self, capability: &str, node_id: &str, generation: i64) -> Result<bool> {
         let value = call!(
             self,
             method::RELEASE,
@@ -1280,8 +1298,8 @@ impl MeshStore for RemoteStore {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod tests;

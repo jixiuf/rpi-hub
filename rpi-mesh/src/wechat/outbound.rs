@@ -17,16 +17,6 @@ use crate::wechat::ilink::IlinkClient;
 
 // (media helpers moved to media.rs — single implementation)
 
-
-
-
-
-
-
-
-
-
-
 // ===========================================================================
 // Outbound media tools: send_image_to_wechat / send_file_to_wechat
 // ===========================================================================
@@ -34,15 +24,22 @@ use crate::wechat::ilink::IlinkClient;
 use rpi_plugin_sdk::callbacks::free_string;
 use rpi_plugin_sdk::handles::ToolHandles;
 use rpi_plugin_sdk::StbString;
-use rpi_plugin_sdk::{FreeStringFn, StepHandle, StepResult, StbStringRef, ToolPartialCb};
+use rpi_plugin_sdk::{FreeStringFn, StbStringRef, StepHandle, StepResult, ToolPartialCb};
 
 fn media_type_of(is_image: bool) -> i64 {
     // getuploadurl media_type: 1=IMG, 2=VID, 3=FILE. The sendmessage item_list
     // type is a different namespace (image=2, file=4) - do not confuse them.
-    if is_image { 1 } else { 3 }
+    if is_image {
+        1
+    } else {
+        3
+    }
 }
 
-fn parse_and_validate(params: &str, mesh: &crate::wechat::channel::Channel) -> Result<PathBuf, String> {
+fn parse_and_validate(
+    params: &str,
+    mesh: &crate::wechat::channel::Channel,
+) -> Result<PathBuf, String> {
     let value: serde_json::Value =
         serde_json::from_str(params).map_err(|e| format!("bad params: {e}"))?;
     let path_text = value
@@ -76,9 +73,12 @@ async fn send_media(
     is_image: bool,
     context_token: Option<&str>,
 ) -> Result<String, crate::wechat::error::IlinkError> {
-    let bytes = std::fs::read(path).map_err(|e| crate::wechat::error::IlinkError::Io(format!("read: {e}")))?;
+    let bytes = std::fs::read(path)
+        .map_err(|e| crate::wechat::error::IlinkError::Io(format!("read: {e}")))?;
     if bytes.is_empty() {
-        return Err(crate::wechat::error::IlinkError::Protocol("file is empty".into()));
+        return Err(crate::wechat::error::IlinkError::Protocol(
+            "file is empty".into(),
+        ));
     }
     let (ciphertext, key_hex) = crate::wechat::media::encrypt_file_bytes(&bytes)?;
     let file_key: String = {
@@ -91,18 +91,21 @@ async fn send_media(
         let mut hasher = Md5::new();
         hasher.update(&bytes);
         let digest = hasher.finalize();
-        digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     };
     let upload_param = client
-        .get_upload_url(
-            user_id,
-            &file_key,
-            media_type_of(is_image),
-            bytes.len() as u64,
-            &raw_md5,
-            ciphertext.len() as u64,
-            &key_hex,
-        )
+        .get_upload_url(crate::wechat::ilink::UploadUrlRequest {
+            to_user: user_id,
+            file_key: &file_key,
+            media_type: media_type_of(is_image),
+            raw_size: bytes.len() as u64,
+            raw_md5: &raw_md5,
+            encrypted_size: ciphertext.len() as u64,
+            aes_key_hex: &key_hex,
+        })
         .await?;
     let download_param = client
         .upload_to_cdn(&upload_param, &file_key, &ciphertext)
@@ -259,16 +262,13 @@ extern "C" fn send_poll(
                         return StepResult::pending(StbString::empty());
                     }
                 };
-                let credentials = crate::wechat::state::Credentials::load(&mesh.dir());
+                let credentials = crate::wechat::state::Credentials::load(mesh.dir());
                 std::thread::spawn(move || {
                     let outcome = match credentials {
                         Some(credentials) => {
                             let runtime = crate::wechat::commands::tokio_lite();
                             let client =
-                                match IlinkClient::new(
-                                    &credentials.base_url,
-                                    &credentials.token,
-                                ) {
+                                match IlinkClient::new(&credentials.base_url, &credentials.token) {
                                     Ok(client) => Ok(client),
                                     Err(error) => Err(error.to_string()),
                                 };

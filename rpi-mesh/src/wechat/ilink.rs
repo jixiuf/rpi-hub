@@ -26,6 +26,18 @@ const CLIENT_VERSION_HEADER: &str = "iLink-App-ClientVersion";
 /// Bounded CDN payloads (a runaway download must not exhaust memory).
 const MAX_DOWNLOAD_BYTES: u64 = 20 * 1024 * 1024;
 
+/// Parameters of [`IlinkClient::get_upload_url`], kept as one struct so the
+/// call stays readable (seven related fields of one CDN negotiation).
+pub struct UploadUrlRequest<'a> {
+    pub to_user: &'a str,
+    pub file_key: &'a str,
+    pub media_type: i64,
+    pub raw_size: u64,
+    pub raw_md5: &'a str,
+    pub encrypted_size: u64,
+    pub aes_key_hex: &'a str,
+}
+
 /// Transport + auth state for one bot session.
 #[derive(Clone)]
 pub struct IlinkClient {
@@ -359,16 +371,16 @@ impl IlinkClient {
     /// `getuploadurl` for outbound media. Returns (upload_param, file_key)
     /// — the CDN base is fixed (`CDN_BASE`), the response carries either
     /// `upload_param` directly or `upload_full_url` (param embedded in query).
-    pub async fn get_upload_url(
-        &self,
-        to_user: &str,
-        file_key: &str,
-        media_type: i64,
-        raw_size: u64,
-        raw_md5: &str,
-        encrypted_size: u64,
-        aes_key_hex: &str,
-    ) -> Result<String, IlinkError> {
+    pub async fn get_upload_url(&self, upload: UploadUrlRequest<'_>) -> Result<String, IlinkError> {
+        let UploadUrlRequest {
+            to_user,
+            file_key,
+            media_type,
+            raw_size,
+            raw_md5,
+            encrypted_size,
+            aes_key_hex,
+        } = upload;
         let body = serde_json::json!({
             "filekey": file_key,
             "media_type": media_type,
@@ -644,9 +656,7 @@ impl NormalizeState {
                         .map(str::to_string);
                     let own = item.text_item.as_ref().and_then(|t| t.text.clone());
                     self.text = match (quoted, own) {
-                        (Some(quoted), Some(own)) => {
-                            Some(format!("[引用: {quoted}]\n{own}"))
-                        }
+                        (Some(quoted), Some(own)) => Some(format!("[引用: {quoted}]\n{own}")),
                         (Some(quoted), None) => Some(format!("[引用: {quoted}]")),
                         (None, own) => own,
                     };
@@ -682,30 +692,24 @@ impl NormalizeState {
                 if self.file.is_none() {
                     if let Some(file) = item.file_item.as_ref() {
                         let media = file.media.clone().unwrap_or_default();
-                        let full_url = media
-                            .full_url
-                            .clone()
-                            .unwrap_or_else(|| {
-                                // Fallback: build from param (already encoded).
-                                media
-                                    .encrypt_query_param
-                                    .as_deref()
-                                    .map(|p| {
-                                        format!(
-                                            "{}?encrypted_query_param={p}",
-                                            crate::wechat::media::CDN_BASE
-                                        )
-                                    })
-                                    .unwrap_or_default()
-                            });
+                        let full_url = media.full_url.clone().unwrap_or_else(|| {
+                            // Fallback: build from param (already encoded).
+                            media
+                                .encrypt_query_param
+                                .as_deref()
+                                .map(|p| {
+                                    format!(
+                                        "{}?encrypted_query_param={p}",
+                                        crate::wechat::media::CDN_BASE
+                                    )
+                                })
+                                .unwrap_or_default()
+                        });
                         self.file = Some(FilePayload {
                             encrypt_param: media.encrypt_query_param.unwrap_or_default(),
                             full_url,
                             aes_key: media.aes_key.clone(),
-                            file_name: file
-                                .file_name
-                                .clone()
-                                .unwrap_or_else(|| "file".to_string()),
+                            file_name: file.file_name.clone().unwrap_or_else(|| "file".to_string()),
                         });
                     }
                 }

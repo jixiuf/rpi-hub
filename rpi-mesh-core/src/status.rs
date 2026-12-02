@@ -14,7 +14,7 @@
 /// Width: 💬💭📴 are Wide (2 cols); 🗨️ needs VS16 for emoji presentation and
 /// terminals disagree between 1–2 cols — accepted, the footer re-renders per
 /// tick and a one-column drift only shifts the dim tail slightly.
-
+///
 /// text + 💬: held by this instance, connection healthy.
 pub fn status_local(text: &str) -> String {
     format!("{text} 💬")

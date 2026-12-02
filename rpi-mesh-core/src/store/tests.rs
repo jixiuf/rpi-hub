@@ -129,9 +129,7 @@ fn unregister_only_accepts_the_live_epoch() {
 fn lease_is_exclusive_until_it_expires() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    let first = store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    let first = store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     assert_eq!(
         first,
         Claim::Granted {
@@ -166,21 +164,15 @@ fn lease_is_exclusive_until_it_expires() {
     assert!(!store
         .renew_lease("wechat", "n1", 1, now + TTL + 2, TTL)
         .unwrap());
-    assert!(!store
-        .check_lease("wechat", "n1", 1, now + TTL + 2)
-        .unwrap());
-    assert!(store
-        .check_lease("wechat", "n2", 2, now + TTL + 2)
-        .unwrap());
+    assert!(!store.check_lease("wechat", "n1", 1, now + TTL + 2).unwrap());
+    assert!(store.check_lease("wechat", "n2", 2, now + TTL + 2).unwrap());
 }
 
 #[test]
 fn same_node_reclaim_resumes_the_lease_without_bumping_the_generation() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     // Same node (same process), new plugin load.
     let resumed = store
         .claim_lease("wechat", "n1", "home", now + 1_000, TTL)
@@ -193,27 +185,21 @@ fn same_node_reclaim_resumes_the_lease_without_bumping_the_generation() {
         }
     );
     // The generation-1 gate still passes: fencing is (node, generation).
-    assert!(store
-        .check_lease("wechat", "n1", 1, now + 1_001)
-        .unwrap());
+    assert!(store.check_lease("wechat", "n1", 1, now + 1_001).unwrap());
 }
 
 #[test]
 fn transfer_bumps_the_generation_and_fences_the_previous_owner() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     let generation = store
         .transfer_lease("wechat", Some(("n1", 1)), "n2", "models", now + 1, TTL)
         .unwrap();
     assert_eq!(generation, 2);
     let holder = store.lease_holder("wechat").unwrap().unwrap();
     assert_eq!(holder.owner_node, "n2");
-    assert!(!store
-        .renew_lease("wechat", "n1", 1, now + 2, TTL)
-        .unwrap());
+    assert!(!store.renew_lease("wechat", "n1", 1, now + 2, TTL).unwrap());
     assert!(!store.check_lease("wechat", "n1", 1, now + 2).unwrap());
 
     // A stale `from` guard is rejected rather than silently re-transferring.
@@ -269,9 +255,7 @@ fn repeated_start_bursts_never_leak_two_owners() {
 fn assign_hands_a_lease_to_a_target_and_fences_the_old_owner() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     // The cursor (channel state) stays with the lease across the hand-off.
     store.set_lease_cursor("wechat", "cursor-42");
     let generation = store
@@ -300,9 +284,7 @@ fn assign_hands_a_lease_to_a_target_and_fences_the_old_owner() {
 fn release_only_accepts_the_owner() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     assert!(!store.release_lease("wechat", "n2", 1).unwrap());
     assert!(store.release_lease("wechat", "n1", 1).unwrap());
     assert!(store.lease_holder("wechat").unwrap().is_none());
@@ -345,9 +327,7 @@ fn independent_connections_race_for_one_lease() {
 fn lease_holder_reports_renewal_liveness() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
-    let claim = store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    let claim = store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     let Claim::Granted { generation, .. } = claim else {
         panic!("expected grant")
     };
@@ -370,9 +350,7 @@ fn assign_notifies_target_and_previous_owner() {
     let (_dir, store) = file_store();
     let store = std::sync::Arc::new(store);
     let now = 1_000_000;
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
     store
         .register_instance(&record("n1", "home", "h1", 10, "e1", now), ALIVE)
         .unwrap();
@@ -496,9 +474,7 @@ fn prune_drops_dead_presence_and_orphan_leases() {
     store
         .register_instance(&record("n1", "home", "alpha", 10, "e1", now), ALIVE)
         .unwrap();
-    store
-        .claim_lease("wechat", "n1", "home", now, TTL)
-        .unwrap();
+    store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
 
     let report = store.prune(now + ALIVE + 1, ALIVE).unwrap();
     assert_eq!(report.instances, 1);

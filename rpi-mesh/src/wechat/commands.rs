@@ -1,7 +1,7 @@
 //! Plugin registration, commands, event handlers and the bridge thread.
 
-use std::sync::mpsc;
 use std::path::Path;
+use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,20 +67,22 @@ pub fn spawn_bridge_public(mesh: &Arc<Channel>, credentials: &Credentials) -> Re
 /// then arm the watcher for takeover.
 pub fn bootstrap(mesh: &Arc<Channel>) {
     let dir = mesh.dir();
-    if crate::wechat::state::is_disabled(&dir) {
+    if crate::wechat::state::is_disabled(dir) {
         return;
     }
     // Credential sync: a fresh instance pulls the bound credentials from the
     // shared store (published by whichever instance logged in), so ANY mesh
     // instance can serve wechat without re-scanning a QR on that machine.
-    sync_credentials_from_store(mesh, &dir);
-    let Some(credentials) = crate::wechat::state::Credentials::load(&dir) else {
+    sync_credentials_from_store(mesh, dir);
+    let Some(credentials) = crate::wechat::state::Credentials::load(dir) else {
         return;
     };
     // Publish the capability fact: presence rows carry it, so /use can
     // verify the target BEFORE handing the channel over.
-    mesh.mesh
-        .set_channel_capability("wechat", serde_json::json!({ "userId": credentials.user_id }));
+    mesh.mesh.set_channel_capability(
+        "wechat",
+        serde_json::json!({ "userId": credentials.user_id }),
+    );
     // Publish immediately: the 3s heartbeat would carry it eventually, but a
     // /use that lands in the first seconds would see an empty capability map
     // and (correctly) reject — wrong outcome when credentials DO exist.
@@ -113,21 +115,19 @@ fn sync_credentials_from_store(mesh: &Arc<Channel>, dir: &Path) {
         .and_then(|state| state.get("credentials").cloned());
     let local = crate::wechat::state::Credentials::load(dir);
     match (published, local) {
-        (Some(published), None) => {
-            match serde_json::from_value::<Credentials>(published) {
-                Ok(credentials) => {
-                    if credentials.save(dir).is_ok() {
-                        crate::wechat::channel::log(&format!(
-                            "wechat: credentials pulled from the store (user={})",
-                            credentials.user_id
-                        ));
-                    }
+        (Some(published), None) => match serde_json::from_value::<Credentials>(published) {
+            Ok(credentials) => {
+                if credentials.save(dir).is_ok() {
+                    crate::wechat::channel::log(&format!(
+                        "wechat: credentials pulled from the store (user={})",
+                        credentials.user_id
+                    ));
                 }
-                Err(error) => crate::wechat::channel::log(&format!(
-                    "wechat: published credentials unparseable: {error}"
-                )),
             }
-        }
+            Err(error) => crate::wechat::channel::log(&format!(
+                "wechat: published credentials unparseable: {error}"
+            )),
+        },
         (None, Some(local)) => {
             // This instance holds the only copy: publish it.
             let state = serde_json::json!({ "credentials": serde_json::to_value(&local).unwrap_or_default() });
@@ -174,7 +174,12 @@ fn spawn_bridge(mesh: &Arc<Channel>, credentials: &Credentials) -> Result<(), St
     // and the claim/resume writes carry `node_name` — without this the lease
     // row's owner_name is overwritten with the RAW config name (the same
     // base name as the colliding instance), corrupting every holder display.
-    if let Some(view) = mesh.store().get_instance_alive(&mesh.node_id()).ok().flatten() {
+    if let Some(view) = mesh
+        .store()
+        .get_instance_alive(mesh.node_id())
+        .ok()
+        .flatten()
+    {
         mesh.lease_owner.set_node_name(&view.name);
         mesh.set_name(&view.name);
     }
@@ -214,10 +219,10 @@ fn spawn_bridge(mesh: &Arc<Channel>, credentials: &Credentials) -> Result<(), St
     let ctx = BridgeContext {
         client,
         user_id: credentials.user_id.clone(),
-        cursor: state::load_cursor(&mesh.dir()).unwrap_or_default(),
+        cursor: state::load_cursor(mesh.dir()).unwrap_or_default(),
         outbound: receiver,
     };
-    let thread_mesh = Arc::clone(&mesh);
+    let thread_mesh = Arc::clone(mesh);
     let status_mesh = Arc::clone(mesh);
     let stop_mesh = Arc::clone(mesh);
     std::thread::Builder::new()
@@ -273,7 +278,7 @@ fn run_command(args: &str) -> Result<String, String> {
 
     match sub.as_str() {
         "" | "status" => {
-            let credentials = Credentials::load(&dir);
+            let credentials = Credentials::load(dir);
             let holder = mesh
                 .lease_owner
                 .holder("wechat")
@@ -294,7 +299,7 @@ fn run_command(args: &str) -> Result<String, String> {
                 holder
                     .map(|h| format!("{}（generation {}）", h.owner_name, h.generation))
                     .unwrap_or_else(|| "(无)".into()),
-                if state::is_disabled(&dir) {
+                if state::is_disabled(dir) {
                     "已停用"
                 } else {
                     "启用"
@@ -309,19 +314,19 @@ fn run_command(args: &str) -> Result<String, String> {
             login_flow(&mesh)
         }
         "start" => {
-            if state::is_disabled(&dir) {
-                state::set_disabled(&dir, false).map_err(|e| e.to_string())?;
+            if state::is_disabled(dir) {
+                state::set_disabled(dir, false).map_err(|e| e.to_string())?;
             }
             mesh.set_session_expired(false);
             if running {
                 return Ok("桥已在运行".into());
             }
-            let credentials = Credentials::load(&dir).ok_or("未登录：先 /wechat login 扫码绑定")?;
+            let credentials = Credentials::load(dir).ok_or("未登录：先 /wechat login 扫码绑定")?;
             spawn_bridge(&mesh, &credentials)?;
             Ok(format!("微信桥已启动（{}）", mesh.label()))
         }
         "stop" => {
-            state::set_disabled(&dir, true).map_err(|e| e.to_string())?;
+            state::set_disabled(dir, true).map_err(|e| e.to_string())?;
             bridge::release_and_stop(&mesh);
             Ok("微信桥已停止（/wechat start 重新启动）".into())
         }
@@ -335,7 +340,8 @@ fn run_command(args: &str) -> Result<String, String> {
 /// confirmation polling runs on a background thread and auto-starts the
 /// bridge, reporting the result as a transcript notice.
 fn login_flow(mesh: &Arc<Channel>) -> Result<String, String> {
-    let client = IlinkClient::new(crate::wechat::ilink::DEFAULT_BASE_URL, "").map_err(|e| e.to_string())?;
+    let client =
+        IlinkClient::new(crate::wechat::ilink::DEFAULT_BASE_URL, "").map_err(|e| e.to_string())?;
     let login_runtime = tokio_lite();
     let (qrcode, login_url) = login_runtime
         .block_on(client.login_qrcode())
@@ -343,7 +349,7 @@ fn login_flow(mesh: &Arc<Channel>) -> Result<String, String> {
     let qr_ascii = crate::wechat::qr::render_terminal(&login_url).map_err(|e| e.to_string())?;
 
     // Poll on a detached thread; on success persist credentials + start.
-    let thread_mesh = Arc::clone(&mesh);
+    let thread_mesh = Arc::clone(mesh);
     let thread_client = client.clone();
     let thread_qrcode = qrcode.clone();
     std::thread::Builder::new()
@@ -374,10 +380,9 @@ fn login_flow(mesh: &Arc<Channel>) -> Result<String, String> {
                                     return;
                                 }
                             },
-                            base_url: status
-                                .base_url
-                                .clone()
-                                .unwrap_or_else(|| crate::wechat::ilink::DEFAULT_BASE_URL.to_string()),
+                            base_url: status.base_url.clone().unwrap_or_else(|| {
+                                crate::wechat::ilink::DEFAULT_BASE_URL.to_string()
+                            }),
                             user_id: match status.user_id.clone() {
                                 Some(user) => user,
                                 None => {
@@ -387,7 +392,7 @@ fn login_flow(mesh: &Arc<Channel>) -> Result<String, String> {
                             },
                             saved_at: now_ms(),
                         };
-                        if let Err(error) = credentials.save(&thread_mesh.dir()) {
+                        if let Err(error) = credentials.save(thread_mesh.dir()) {
                             thread_mesh.record_error(format!("wechat login: save failed: {error}"));
                             return;
                         }
@@ -475,26 +480,6 @@ fn assistant_text(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::assistant_text;
-
-    #[test]
-    fn extracts_visible_assistant_text_only() {
-        let raw = r#"{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"答案"}]}"#;
-        assert_eq!(assistant_text(raw).as_deref(), Some("答案"));
-    }
-
-    #[test]
-    fn ignores_tool_frames_and_user_messages() {
-        assert!(assistant_text(
-            r#"{"role":"assistant","content":[{"type":"toolCall","name":"read"}]}"#
-        )
-        .is_none());
-        assert!(assistant_text(r#"{"role":"user","content":"hi"}"#).is_none());
-    }
-}
-
 /// A lightweight watcher: takes over the channel when it is genuinely
 /// unattended, and keeps the wechat footer truthful otherwise.
 ///
@@ -510,6 +495,7 @@ mod tests {
 /// - it does not restart after a session expiry: the credentials are dead,
 ///   so retries would just churn the lease. `/wechat start|login` clears
 ///   the latch.
+///
 /// Skipped entirely when the user explicitly disabled the bridge.
 pub fn spawn_watcher(mesh: Arc<Channel>, credentials: Credentials) {
     let thread_mesh = Arc::clone(&mesh);
@@ -578,7 +564,9 @@ pub fn spawn_watcher(mesh: Arc<Channel>, credentials: Credentials) {
                         start_from_watcher(&thread_mesh, &credentials);
                     }
                     Err(error) => {
-                        crate::wechat::channel::log(&format!("watcher: lease read failed: {error}"));
+                        crate::wechat::channel::log(&format!(
+                            "watcher: lease read failed: {error}"
+                        ));
                     }
                 }
                 std::thread::sleep(Duration::from_millis(200));
@@ -601,5 +589,25 @@ fn start_from_watcher(mesh: &Arc<Channel>, credentials: &Credentials) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assistant_text;
+
+    #[test]
+    fn extracts_visible_assistant_text_only() {
+        let raw = r#"{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"答案"}]}"#;
+        assert_eq!(assistant_text(raw).as_deref(), Some("答案"));
+    }
+
+    #[test]
+    fn ignores_tool_frames_and_user_messages() {
+        assert!(assistant_text(
+            r#"{"role":"assistant","content":[{"type":"toolCall","name":"read"}]}"#
+        )
+        .is_none());
+        assert!(assistant_text(r#"{"role":"user","content":"hi"}"#).is_none());
     }
 }

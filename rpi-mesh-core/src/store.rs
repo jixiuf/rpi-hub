@@ -231,7 +231,7 @@ impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
         paths::ensure_private_dir(dir)?;
         // At-rest key: env or <dir>/secret.key (generated on first use).
-        crate::secret::init(dir).map_err(|e| MeshError::Io(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+        crate::secret::init(dir).map_err(|e| MeshError::Io(std::io::Error::other(e)))?;
         let path = paths::db_path(dir);
         let mut last: Option<MeshError> = None;
         for attempt in 0..40u64 {
@@ -460,8 +460,8 @@ impl Store {
             }
         }
 
-        let channels_text = serde_json::to_string(&record.channels)
-            .unwrap_or_else(|_| "{}".to_string());
+        let channels_text =
+            serde_json::to_string(&record.channels).unwrap_or_else(|_| "{}".to_string());
         tx.execute(
             r#"INSERT INTO instances
                  (node_id, name, host, pid, cwd, session_id, title, model, role, busy, epoch, started_at, last_seen, channels)
@@ -603,7 +603,6 @@ impl Store {
         }
         Ok(dropped)
     }
-
 
     /// Concrete-`Store` convenience forwards to the `MeshStore` defaults so
     /// both plugins (wechat holds `Arc<Store>`, mesh holds `Arc<dyn MeshStore>`)
@@ -850,14 +849,7 @@ impl Store {
             "UPDATE leases SET owner_node = ?2, owner_name = ?3,
                     generation = ?4, expires_at = ?5, updated_at = ?6
              WHERE capability = ?1",
-            params![
-                capability,
-                to_node,
-                to_name,
-                generation,
-                now + ttl_ms,
-                now
-            ],
+            params![capability, to_node, to_name, generation, now + ttl_ms, now],
         )?;
         tx.commit()?;
         Ok(generation)
@@ -987,12 +979,7 @@ impl Store {
     }
 
     /// Drop a lease this process owns (`/wechat stop`).
-    pub fn release_lease(
-        &self,
-        capability: &str,
-        node_id: &str,
-        generation: i64,
-    ) -> Result<bool> {
+    pub fn release_lease(&self, capability: &str, node_id: &str, generation: i64) -> Result<bool> {
         let conn = self.conn.lock().expect("store mutex poisoned");
         let changed = conn.execute(
             "DELETE FROM leases
@@ -1335,7 +1322,11 @@ impl SwitchableStore {
 
 /// Mechanical forwarding for every MeshStore method.
 impl MeshStore for SwitchableStore {
-    fn register_instance(&self, record: &InstanceRecord, alive_ms: i64) -> Result<RegisteredInstance> {
+    fn register_instance(
+        &self,
+        record: &InstanceRecord,
+        alive_ms: i64,
+    ) -> Result<RegisteredInstance> {
         self.current().register_instance(record, alive_ms)
     }
     fn heartbeat(&self, node_id: &str, epoch: &str, now: i64, beat: &Heartbeat) -> Result<bool> {
@@ -1355,7 +1346,8 @@ impl MeshStore for SwitchableStore {
         now: i64,
         ttl_ms: i64,
     ) -> Result<Claim> {
-        self.current().claim_lease(capability, node_id, node_name, now, ttl_ms)
+        self.current()
+            .claim_lease(capability, node_id, node_name, now, ttl_ms)
     }
     fn renew_lease(
         &self,
@@ -1365,10 +1357,18 @@ impl MeshStore for SwitchableStore {
         now: i64,
         ttl_ms: i64,
     ) -> Result<bool> {
-        self.current().renew_lease(capability, node_id, generation, now, ttl_ms)
+        self.current()
+            .renew_lease(capability, node_id, generation, now, ttl_ms)
     }
-    fn check_lease(&self, capability: &str, node_id: &str, generation: i64, now: i64) -> Result<bool> {
-        self.current().check_lease(capability, node_id, generation, now)
+    fn check_lease(
+        &self,
+        capability: &str,
+        node_id: &str,
+        generation: i64,
+        now: i64,
+    ) -> Result<bool> {
+        self.current()
+            .check_lease(capability, node_id, generation, now)
     }
     fn assign_lease(
         &self,
@@ -1378,10 +1378,12 @@ impl MeshStore for SwitchableStore {
         now: i64,
         ttl_ms: i64,
     ) -> Result<i64> {
-        self.current().assign_lease(capability, to_node, to_name, now, ttl_ms)
+        self.current()
+            .assign_lease(capability, to_node, to_name, now, ttl_ms)
     }
     fn release_lease(&self, capability: &str, node_id: &str, generation: i64) -> Result<bool> {
-        self.current().release_lease(capability, node_id, generation)
+        self.current()
+            .release_lease(capability, node_id, generation)
     }
     fn lease_holder(&self, capability: &str) -> Result<Option<LeaseHolder>> {
         self.current().lease_holder(capability)

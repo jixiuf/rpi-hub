@@ -50,14 +50,16 @@ fn key() -> [u8; 32] {
 fn load_or_generate(dir: &Path) -> Result<[u8; 32], String> {
     // 1. env override: 64 hex chars.
     if let Ok(text) = std::env::var("RPI_MESH_SECRET") {
-        return parse_hex_key(text.trim())
-            .map_err(|e| format!("RPI_MESH_SECRET is invalid: {e}"));
+        return parse_hex_key(text.trim()).map_err(|e| format!("RPI_MESH_SECRET is invalid: {e}"));
     }
     // 2. key file, generated on first use.
     let path = key_path(dir);
     if let Ok(text) = std::fs::read_to_string(&path) {
         return parse_hex_key(text.trim()).map_err(|e| {
-            format!("{} is invalid: {e} (delete it to regenerate; encrypted rows will be lost)", path.display())
+            format!(
+                "{} is invalid: {e} (delete it to regenerate; encrypted rows will be lost)",
+                path.display()
+            )
         });
     }
     let key = generate_key();
@@ -80,7 +82,7 @@ fn parse_hex_key(text: &str) -> Result<[u8; 32], String> {
 }
 
 fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
-    if text.len() % 2 != 0 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+    if !text.len().is_multiple_of(2) || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("not a hex string".into());
     }
     (0..text.len())

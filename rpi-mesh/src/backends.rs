@@ -47,9 +47,17 @@ pub struct Backends {
 #[derive(Clone)]
 enum Intent {
     /// Host intent: serve `listen` for guests.
-    Host { listen: Endpoint, token: Token, http: bool },
+    Host {
+        listen: Endpoint,
+        token: Token,
+        http: bool,
+    },
     /// Guest intent: all state on the host at `connect`.
-    Guest { connect: Endpoint, token: Token, http: bool },
+    Guest {
+        connect: Endpoint,
+        token: Token,
+        http: bool,
+    },
 }
 
 impl Backends {
@@ -72,8 +80,8 @@ impl Backends {
             }
             Some(RemoteRole::Host) => {
                 let listen = listen_endpoint(relay_cfg)?;
-                let token = load_token(&token_path(dir, config), true)
-                    .map_err(|e| e.to_string())?;
+                let token =
+                    load_token(&token_path(dir, config), true).map_err(|e| e.to_string())?;
                 Intent::Host {
                     listen,
                     token,
@@ -82,8 +90,8 @@ impl Backends {
             }
             Some(RemoteRole::Guest) => {
                 let connect = connect_endpoint(relay_cfg)?;
-                let token = load_token(&token_path(dir, config), false)
-                    .map_err(|e| e.to_string())?;
+                let token =
+                    load_token(&token_path(dir, config), false).map_err(|e| e.to_string())?;
                 Intent::Guest {
                     connect,
                     token,
@@ -97,7 +105,11 @@ impl Backends {
             Intent::Host { .. } => {
                 Arc::new(Store::open(dir).map_err(|e| e.to_string())?) as Arc<dyn MeshStore>
             }
-            Intent::Guest { connect, token, http } => guest_store(connect, *http, token),
+            Intent::Guest {
+                connect,
+                token,
+                http,
+            } => guest_store(connect, *http, token),
         }));
 
         // Host intent runs the negotiator thread (bind attempts + downgrade/
@@ -157,12 +169,7 @@ impl Backends {
 /// States: HOST (serving) and DEGRADED (port busy → guest against the local
 /// port). Transitions: bind succeeds → HOST; bind busy → DEGRADED; while
 /// DEGRADED, retry the bind every tick — winning it upgrades back to HOST.
-fn host_negotiator(
-    dir: &Path,
-    intent: Intent,
-    proxy: Arc<SwitchableStore>,
-    stop: Arc<AtomicBool>,
-) {
+fn host_negotiator(dir: &Path, intent: Intent, proxy: Arc<SwitchableStore>, stop: Arc<AtomicBool>) {
     let Intent::Host {
         listen,
         token,
@@ -186,7 +193,13 @@ fn host_negotiator(
             return;
         }
         log(&format!("host: serving {listen:?}"));
-        match serve(&listen, local_store(), Arc::clone(&stop), http, token.clone()) {
+        match serve(
+            &listen,
+            local_store(),
+            Arc::clone(&stop),
+            http,
+            token.clone(),
+        ) {
             Ok(()) => return, // clean shutdown
             Err(error) => {
                 if !port_busy(&error) {
@@ -212,7 +225,7 @@ fn host_negotiator(
                     // Try to win the bind back. serve() binds internally; a
                     // dedicated probe keeps the state machine simple.
                     if try_bind(&listen) {
-                        log(&format!("host: port freed — upgrading to HOST"));
+                        log("host: port freed — upgrading to HOST");
                         proxy.switch(local_store());
                         break; // back to the serving loop
                     }
@@ -233,16 +246,18 @@ fn port_busy(error: &rpi_mesh_core::MeshError) -> bool {
 /// Non-destructive bind probe: succeeds only if we can claim the port.
 fn try_bind(listen: &Endpoint) -> bool {
     match listen {
-        Endpoint::Tcp(host, port) => {
-            std::net::TcpListener::bind((host.as_str(), *port)).is_ok()
-        }
+        Endpoint::Tcp(host, port) => std::net::TcpListener::bind((host.as_str(), *port)).is_ok(),
         Endpoint::Unix(path) => !path.exists() || !std::path::Path::new(path).exists(),
     }
 }
 
 /// A guest MeshStore pointing at `endpoint` (http mode per config).
 fn guest_store(endpoint: &Endpoint, http: bool, token: &Token) -> Arc<dyn MeshStore> {
-    Arc::new(RemoteStore::with_http(endpoint.clone(), token.clone(), http)) as Arc<dyn MeshStore>
+    Arc::new(RemoteStore::with_http(
+        endpoint.clone(),
+        token.clone(),
+        http,
+    )) as Arc<dyn MeshStore>
 }
 
 fn listen_endpoint(relay_cfg: &RelayConfig) -> Result<Endpoint, String> {

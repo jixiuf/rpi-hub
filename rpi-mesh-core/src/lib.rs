@@ -16,14 +16,14 @@
 pub mod api;
 pub mod config;
 pub mod error;
-pub mod lease;
 pub mod instance_start;
+pub mod lease;
 pub mod names;
-pub mod render;
 pub mod paths;
 pub mod protocol;
-pub mod status;
+pub mod render;
 pub mod secret;
+pub mod status;
 pub mod store;
 pub mod wire;
 

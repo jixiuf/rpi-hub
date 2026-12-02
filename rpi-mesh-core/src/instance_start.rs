@@ -315,7 +315,9 @@ pub fn stop_with_options(
     }
     match parent_snapshot {
         ShellParent::LoneShell(parent) => {
-            let _ = Command::new("kill").args(["-TERM", &parent.to_string()]).status();
+            let _ = Command::new("kill")
+                .args(["-TERM", &parent.to_string()])
+                .status();
             Ok(format!(
                 "✅ 已停止 {}\n（其父 shell 已一并退出，window 已关闭）",
                 target.label()
@@ -365,10 +367,7 @@ fn parent_pid(pid: u32) -> Option<u32> {
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .ok()
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[cfg(unix)]
@@ -380,12 +379,7 @@ fn is_shell(pid: u32) -> bool {
         return false;
     };
     let command = String::from_utf8_lossy(&output.stdout);
-    let base = command
-        .trim()
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_string();
+    let base = command.trim().rsplit('/').next().unwrap_or("").to_string();
     matches!(base.as_str(), "sh" | "bash" | "zsh" | "dash" | "fish")
 }
 

@@ -40,7 +40,7 @@ pub fn aes_decrypt_ecb(ciphertext: &[u8], key_hex: &str) -> Result<Vec<u8>, Ilin
         .map_err(|e| IlinkError::Protocol(format!("aes key init: {e}")))?;
     // ECB requires complete 16-byte blocks: a truncated download or an error
     // page would panic inside decrypt_block_mut and kill the bridge thread.
-    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+    if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Err(IlinkError::Protocol(format!(
             "ciphertext length {} is not AES-block aligned",
             ciphertext.len()

@@ -21,8 +21,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::wechat::error::IlinkError;
 use crate::wechat::channel::Channel;
+use crate::wechat::error::IlinkError;
 use crate::wechat::ilink::{self, FilePayload, IlinkClient, ImagePayload, UpdatesPage};
 use crate::wechat::owner::FACT_POLL;
 /// Backoff after a transport error.
@@ -114,7 +114,7 @@ pub fn authorized_and_new(
 }
 
 fn media_dir_of(mesh: &Channel) -> std::path::PathBuf {
-    let dir = crate::wechat::state::wechat_dir(&mesh.dir()).join("media");
+    let dir = crate::wechat::state::wechat_dir(mesh.dir()).join("media");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -190,7 +190,12 @@ pub struct BatchState {
 // ---- per-kind inbound handlers (PR-3b): one async fn per message kind ----
 
 /// Text flushes whatever accumulated with it (images/files) as one injection.
-async fn handle_text(mesh: Arc<Channel>, ctx: &BridgeContext, text: String, batch: &mut BatchState) {
+async fn handle_text(
+    mesh: Arc<Channel>,
+    ctx: &BridgeContext,
+    text: String,
+    batch: &mut BatchState,
+) {
     drain_inbound(
         mesh,
         ctx,
@@ -271,7 +276,8 @@ async fn handle_file(
     let name = payload.file_name.clone();
     let media_dir = media_dir_of(&mesh);
     let downloaded: Result<(Vec<u8>, PathBuf), IlinkError> = async {
-        let bytes = crate::wechat::media::download_file(&download, &full_url, key.as_deref()).await?;
+        let bytes =
+            crate::wechat::media::download_file(&download, &full_url, key.as_deref()).await?;
         let path = crate::wechat::media::save_to_disk(&media_dir, &name, &bytes)?;
         Ok((bytes, path))
     }
@@ -409,7 +415,7 @@ pub async fn run(mesh: Arc<Channel>, ctx: BridgeContext) -> StopReason {
                 {
                     mesh.store().set_lease_cursor("wechat", &cursor);
                 }
-                crate::wechat::state::save_cursor(&mesh.dir(), &cursor);
+                crate::wechat::state::save_cursor(mesh.dir(), &cursor);
                 for raw in &page.msgs {
                     let Some(incoming) = ilink::normalize_msg(raw) else {
                         continue;
@@ -425,7 +431,9 @@ pub async fn run(mesh: Arc<Channel>, ctx: BridgeContext) -> StopReason {
                 }
             }
             Err(IlinkError::Cancelled) => {
-                crate::wechat::channel::log("poll aborted: lease lost mid-poll; new owner re-polls the batch");
+                crate::wechat::channel::log(
+                    "poll aborted: lease lost mid-poll; new owner re-polls the batch",
+                );
                 return StopReason::LeaseLost;
             }
             Err(error) => {
@@ -589,7 +597,12 @@ async fn abortable_get_updates(
 /// The lease facade carries release; this is the only bridge-adjacent
 /// release path and it runs outside the OwnerLoop (user request).
 pub fn release_and_stop(mesh: &Arc<Channel>) {
-    if let Some(lease) = mesh.lease.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+    if let Some(lease) = mesh
+        .lease
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
         let _ = mesh.lease_owner.release("wechat", lease.generation);
     }
     mesh.set_lease_alive(false);

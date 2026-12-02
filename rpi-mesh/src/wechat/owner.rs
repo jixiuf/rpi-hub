@@ -61,8 +61,10 @@ fn run(mesh: Arc<Channel>) {
     let mut last_renew = Instant::now();
     // Remote-mode cache for the lease fact: (holder, read instant). Local
     // stores bypass the cache entirely (reads are free).
-    let mut fact_cache: Option<(Result<Option<rpi_mesh_core::store::LeaseHolder>, String>, Instant)> =
-        None;
+    let mut fact_cache: Option<(
+        Result<Option<rpi_mesh_core::store::LeaseHolder>, String>,
+        Instant,
+    )> = None;
     loop {
         if mesh.shutdown().requested() {
             break;
@@ -138,7 +140,12 @@ fn tick(mesh: &Arc<Channel>) -> bool {
         .renew("wechat", generation, now)
         .unwrap_or(false)
     {
-        if let Some(lease) = mesh.lease.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        if let Some(lease) = mesh
+            .lease
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
             lease.expires_at = now + ttl;
         }
         write_footer(mesh);
@@ -199,7 +206,12 @@ fn handle_bridge_stop(mesh: &Arc<Channel>, reason: StopReason) {
             // and let a fresh `/wechat login` start a clean cycle. The
             // session_expired latch also keeps the watcher from churning a
             // dead session (cleared by /wechat login|start).
-            if let Some(lease) = mesh.lease.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if let Some(lease) = mesh
+                .lease
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+            {
                 let _ = mesh.lease_owner.release("wechat", lease.generation);
             }
             *mesh.lease.lock().unwrap_or_else(|p| p.into_inner()) = None;

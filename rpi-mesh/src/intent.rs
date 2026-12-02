@@ -67,14 +67,18 @@ pub fn execute(mesh: &Mesh, intent: &CommandIntent) -> Result<String, String> {
         "model" => {
             let model = intent.rest();
             if model.is_empty() {
-                let context = mesh.action(RuntimeActionId::GetExecutionContext, serde_json::json!({}))?;
+                let context =
+                    mesh.action(RuntimeActionId::GetExecutionContext, serde_json::json!({}))?;
                 let current = context
                     .get("model")
                     .and_then(|v| v.as_str())
                     .unwrap_or("(unknown)");
                 return Ok(format!("当前模型: {current}\n用法: model <id>"));
             }
-            let result = mesh.action(RuntimeActionId::SetModel, serde_json::json!({ "model": model }))?;
+            let result = mesh.action(
+                RuntimeActionId::SetModel,
+                serde_json::json!({ "model": model }),
+            )?;
             let applied = result
                 .get("model")
                 .and_then(|v| v.as_str())
@@ -96,7 +100,10 @@ pub fn execute(mesh: &Mesh, intent: &CommandIntent) -> Result<String, String> {
             if name.is_empty() {
                 return Err("用法: name <会话名>".into());
             }
-            mesh.action(RuntimeActionId::SetSessionName, serde_json::json!({ "name": name }))?;
+            mesh.action(
+                RuntimeActionId::SetSessionName,
+                serde_json::json!({ "name": name }),
+            )?;
             Ok(format!("会话名已设为 {name}"))
         }
         "stop" => {

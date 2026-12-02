@@ -11,10 +11,10 @@ use std::process::Command;
 
 use std::sync::Arc;
 
-use rpi_mesh_core::now_ms;
 use rpi_mesh_core::api::MeshStore;
-use rpi_mesh_core::store::InstanceView;
+use rpi_mesh_core::now_ms;
 use rpi_mesh_core::protocol::Envelope;
+use rpi_mesh_core::store::InstanceView;
 use rpi_plugin_sdk::{CommandHandlerFn, StbString, StbStringRef};
 
 use crate::mesh::{self, Mesh};
@@ -238,7 +238,10 @@ extern "C" fn cmd_stop(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void)
     let args = args_of(raw);
     let query = args.trim();
     if query.is_empty() {
-        emit_error(out, "用法: /stop <实例|编号>（见 /instances）——目标在远端机器时会自动转发");
+        emit_error(
+            out,
+            "用法: /stop <实例|编号>（见 /instances）——目标在远端机器时会自动转发",
+        );
         return 0;
     }
     let result = mesh().and_then(|mesh| {
@@ -267,15 +270,33 @@ extern "C" fn cmd_stop(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void)
 /// Forward a cross-machine /start: `spawn <cwd>` cmd envelope to the target
 /// instance; its worker executes the local /start and mails the result back
 /// via the reply envelope (sync wait, same as /ask).
-pub(crate) fn forward_start(mesh: &Arc<Mesh>, target: &InstanceView, cwd: &str) -> Result<String, String> {
+pub(crate) fn forward_start(
+    mesh: &Arc<Mesh>,
+    target: &InstanceView,
+    cwd: &str,
+) -> Result<String, String> {
     let args_text = format!("spawn {}", cwd);
-    forward_intent(mesh, target, &args_text, &format!("/start on {}", target.label()))
+    forward_intent(
+        mesh,
+        target,
+        &args_text,
+        &format!("/start on {}", target.label()),
+    )
 }
 
 /// Forward a cross-machine /stop: `terminate <query>` cmd envelope.
-pub(crate) fn forward_stop(mesh: &Arc<Mesh>, target: &InstanceView, target_query: &str) -> Result<String, String> {
+pub(crate) fn forward_stop(
+    mesh: &Arc<Mesh>,
+    target: &InstanceView,
+    target_query: &str,
+) -> Result<String, String> {
     let args_text = format!("terminate {target_query}");
-    forward_intent(mesh, target, &args_text, &format!("/stop on {}", target.label()))
+    forward_intent(
+        mesh,
+        target,
+        &args_text,
+        &format!("/stop on {}", target.label()),
+    )
 }
 
 /// Send a `cmd` intent to `target` and wait synchronously for its reply.
@@ -287,8 +308,16 @@ pub(crate) fn forward_intent(
 ) -> Result<String, String> {
     use rpi_mesh_core::protocol::CommandIntent;
     let intent = CommandIntent {
-        name: intent_args.split_whitespace().next().unwrap_or("").to_string(),
-        args: intent_args.split_whitespace().skip(1).map(str::to_string).collect(),
+        name: intent_args
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string(),
+        args: intent_args
+            .split_whitespace()
+            .skip(1)
+            .map(str::to_string)
+            .collect(),
     };
     let correlation = rpi_mesh_core::protocol::new_id();
     let envelope = rpi_mesh_core::protocol::Envelope::command(
@@ -338,7 +367,9 @@ fn switch_backends(mesh: &Arc<Mesh>, config: &rpi_mesh_core::config::MeshConfig)
             mesh::log("mesh: backends switched");
         }
         Err(error) => {
-            mesh::log(&format!("mesh: backend switch failed: {error} — retry via /reload"));
+            mesh::log(&format!(
+                "mesh: backend switch failed: {error} — retry via /reload"
+            ));
             // Restore the old backends so the instance is not left dead.
             match crate::backends::Backends::start(mesh.dir(), &{
                 let mut restored = config.clone();
@@ -398,7 +429,6 @@ pub(crate) fn resolve_target_by_list(
         )),
     }
     .map_err(|e| e.to_string())
-    .and_then(|v| Ok(v))
 }
 
 /// Best-effort outward-facing IPv4 (first address of `hostname -I`).
@@ -434,9 +464,9 @@ fn ensure_relay_token(dir: &Path) -> Result<String, String> {
 fn write_relay_token(path: &Path, token: &str) -> Result<(), String> {
     let token = token.trim();
     if token.len() != 32 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!(
-            "token 格式不对：应为 32 位十六进制（在 relay 机器上 /mesh token 获取）"
-        ));
+        return Err(
+            "token 格式不对：应为 32 位十六进制（在 relay 机器上 /mesh token 获取）".to_string(),
+        );
     }
     std::fs::write(path, format!("{token}\n"))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -454,9 +484,7 @@ fn write_relay_token(path: &Path, token: &str) -> Result<(), String> {
 
 /// Assemble the core SpawnContext from the mesh Mesh. Also used by the
 /// `spawn`/`terminate` intents (cross-machine /start forward lands here).
-pub(crate) fn spawn_ctx_from(
-    mesh: &Mesh,
-) -> rpi_mesh_core::instance_start::SpawnContext<'_> {
+pub(crate) fn spawn_ctx_from(mesh: &Mesh) -> rpi_mesh_core::instance_start::SpawnContext<'_> {
     let cwd = mesh
         .store
         .get_instance(&mesh.node_id)
@@ -544,9 +572,8 @@ extern "C" fn cmd_msg(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void) 
             ));
         };
         let target = mesh.resolve_target(&target_query)?;
-        let envelope =
-            Envelope::text(&mesh.node_id, &mesh.name(), &target.node_id, text, now_ms())
-                .map_err(|e| e.to_string())?;
+        let envelope = Envelope::text(&mesh.node_id, &mesh.name(), &target.node_id, text, now_ms())
+            .map_err(|e| e.to_string())?;
         mesh.deliver(envelope)?;
         Ok(Reply::Text(format!("已发送给 {}", target.label())))
     })();
@@ -601,7 +628,14 @@ extern "C" fn cmd_ask(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void) 
 /// the target's session without its TUI knowing, so the transcript and the
 /// actual session diverge.
 pub(crate) const REMOTE_SAFE_INTENTS: &[&str] = &[
-    "status", "model", "thinking", "name", "stop", "reload", "spawn", "terminate",
+    "status",
+    "model",
+    "thinking",
+    "name",
+    "stop",
+    "reload",
+    "spawn",
+    "terminate",
 ];
 
 extern "C" fn cmd_cmd(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void) -> i32 {
@@ -631,8 +665,13 @@ extern "C" fn cmd_cmd(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void) 
                 .map_err(|e| e.to_string())?;
             return Ok(Reply::Text(crate::intent::execute(&mesh, &intent)?));
         }
-        forward_intent(&mesh, &target, intent_text, &format!("/cmd {intent_text} on {}", target.label()))
-            .map(Reply::Text)
+        forward_intent(
+            &mesh,
+            &target,
+            intent_text,
+            &format!("/cmd {intent_text} on {}", target.label()),
+        )
+        .map(Reply::Text)
     })();
     finish(out, result)
 }
@@ -715,7 +754,7 @@ extern "C" fn cmd_mesh(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void)
                 // /mesh client <ip:port> [token] — join a relay, persist.
                 // The token comes from the relay's /mesh relay output; typing
                 // it here writes relay-token directly (no file copying).
-                let parts: Vec<&str> = rest.trim().split_whitespace().collect();
+                let parts: Vec<&str> = rest.split_whitespace().collect();
                 let Some(endpoint) = parts.first() else {
                     return Err("用法: /mesh client <ip:端口> [relay的token]".into());
                 };
@@ -733,9 +772,7 @@ extern "C" fn cmd_mesh(raw: StbStringRef, out: *mut StbString, _ud: *mut c_void)
                         "relay-token 已写入（来自你输入的 token）".to_string()
                     }
                     None if token_path.exists() => "relay-token 已就位".to_string(),
-                    None => format!(
-                        "⚠ 尚未设置 token：在 relay 机器上执行 /mesh token 获取，然后\n   /mesh token <token> 写入本机"
-                    ),
+                    None => "⚠ 尚未设置 token：在 relay 机器上执行 /mesh token 获取，然后\n   /mesh token <token> 写入本机".to_string(),
                 };
                 switch_backends(&mesh, &config);
                 Ok(format!(

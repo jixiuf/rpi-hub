@@ -1,9 +1,9 @@
 //! Auth behavior: token rules, handshake enforcement, redaction.
 
-use super::{serve, Endpoint, RemoteStore, Token, AUTH_METHOD, TOKEN_LEN};
+use super::{serve, Endpoint, RemoteStore, Token, TOKEN_LEN};
 use crate::api::MeshStore;
 use crate::store::Store;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn start_relay(dir: &PathBuf, token: &Token) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+fn start_relay(dir: &Path, token: &Token) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let store = Arc::new(Store::open(dir).unwrap());
     let endpoint = Endpoint::Unix(dir.join("relay.sock"));
     let stop = Arc::new(AtomicBool::new(false));
@@ -101,21 +101,19 @@ fn connections_without_auth_are_refused() {
     let endpoint = Endpoint::Unix(dir.join("relay.sock"));
 
     // A client with the WRONG token gets an auth error, not data.
-    let wrong = RemoteStore::new(
-        endpoint.clone(),
-        Token::from_hex(&"22".repeat(16)).unwrap(),
-    );
+    let wrong = RemoteStore::new(endpoint.clone(), Token::from_hex(&"22".repeat(16)).unwrap());
     let error = wrong.list_instances(0, 30_000).unwrap_err();
-    assert!(
-        error.to_string().contains("authentication"),
-        "got {error}"
-    );
+    assert!(error.to_string().contains("authentication"), "got {error}");
 
     // A raw connection calling a store method before authenticate is refused.
     let mut stream = super::connect_stream(&endpoint, Duration::from_secs(5)).unwrap();
     use std::io::{BufRead, BufReader, Write};
     let mut reader = BufReader::new(stream.try_clone().unwrap());
-    writeln!(stream, r#"{{"id":1,"method":"list_instances","params":{{"now":0,"aliveMs":1}}}}"#).unwrap();
+    writeln!(
+        stream,
+        r#"{{"id":1,"method":"list_instances","params":{{"now":0,"aliveMs":1}}}}"#
+    )
+    .unwrap();
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     assert!(line.contains("authentication required"), "{line}");

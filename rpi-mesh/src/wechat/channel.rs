@@ -69,7 +69,6 @@ pub struct HeldLease {
     pub expires_at: i64,
 }
 
-
 pub struct Channel {
     /// The process-wide mesh state (identity, store, config, runtime bridge).
     /// The old double-dylib design built a SECOND node_id/epoch/store here;
@@ -165,7 +164,7 @@ impl Channel {
         self.mesh.set_name(name);
     }
     pub fn dir(&self) -> &std::path::Path {
-        &self.mesh.dir()
+        self.mesh.dir()
     }
     pub fn node_id(&self) -> &str {
         &self.mesh.node_id
@@ -195,7 +194,6 @@ impl Channel {
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     }
-
 
     pub fn bridge_ptr(&self) -> *mut std::ffi::c_void {
         self.mesh.bridge_ptr()
@@ -461,7 +459,6 @@ impl Channel {
         log(&format!("error: {message}"));
     }
 }
-
 
 /// Best-effort hostname (mirrors rpi-mesh's detection).
 pub fn detect_host() -> String {

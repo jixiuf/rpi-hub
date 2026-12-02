@@ -90,7 +90,11 @@ pub fn render_instances_text(
         return "没有登记的实例".to_string();
     }
     let mut lines: Vec<String> = vec!["实例列表：".to_string()];
-    lines.extend(render_instances(instances, viewer).into_iter().map(|r| r.line));
+    lines.extend(
+        render_instances(instances, viewer)
+            .into_iter()
+            .map(|r| r.line),
+    );
     match holder {
         Some((owner, generation, expires_at)) => lines.push(format!(
             "微信接管: {}（generation {}，剩余 {}s）",
@@ -142,7 +146,7 @@ mod tests {
         assert!(rows[0].line.contains("1. alpha@h1（微信）"));
         assert!(rows[1].line.contains("2. beta@h1（当前） 忙"));
         assert!(rows[2].line.contains("3. gamma@h1"));
-        assert!(rows[2].line.ends_with("/work/a") == false);
+        assert!(!rows[2].line.ends_with("/work/a"));
     }
 
     #[test]
@@ -153,7 +157,12 @@ mod tests {
             wechat_holder_node: Some("node-a"),
             remote: false,
         };
-        let text = render_instances_text(&instances, &viewer, 10_000, Some(("a@h1".into(), 3, 25_000)));
+        let text = render_instances_text(
+            &instances,
+            &viewer,
+            10_000,
+            Some(("a@h1".into(), 3, 25_000)),
+        );
         assert!(text.starts_with("实例列表："));
         assert!(text.contains("1. alpha@h1（当前，微信）"));
         assert!(text.contains("微信接管: a@h1（generation 3，剩余 15s）"));

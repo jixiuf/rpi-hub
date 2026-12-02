@@ -78,12 +78,7 @@ pub trait MeshStore: Send + Sync + std::fmt::Debug {
         now: i64,
         ttl_ms: i64,
     ) -> Result<i64>;
-    fn release_lease(
-        &self,
-        capability: &str,
-        node_id: &str,
-        generation: i64,
-    ) -> Result<bool>;
+    fn release_lease(&self, capability: &str, node_id: &str, generation: i64) -> Result<bool>;
     fn lease_holder(&self, capability: &str) -> Result<Option<LeaseHolder>>;
     fn list_leases(&self) -> Result<Vec<(String, LeaseHolder)>>;
     fn send_envelope(&self, envelope: &Envelope) -> Result<bool>;
@@ -234,12 +229,7 @@ impl MeshStore for Store {
     ) -> Result<i64> {
         Store::assign_lease(self, capability, to_node, to_name, now, ttl_ms)
     }
-    fn release_lease(
-        &self,
-        capability: &str,
-        node_id: &str,
-        generation: i64,
-    ) -> Result<bool> {
+    fn release_lease(&self, capability: &str, node_id: &str, generation: i64) -> Result<bool> {
         Store::release_lease(self, capability, node_id, generation)
     }
     fn lease_holder(&self, capability: &str) -> Result<Option<LeaseHolder>> {

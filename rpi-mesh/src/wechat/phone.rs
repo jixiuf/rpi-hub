@@ -100,7 +100,7 @@ pub fn instances_text(mesh: &Arc<Channel>, now: i64) -> Result<String, String> {
         .filter(|h| h.expires_at > now);
     let holder_node = holder.as_ref().map(|h| h.owner_node.clone());
     let viewer = RenderContext {
-        viewer_node_id: &mesh.node_id(),
+        viewer_node_id: mesh.node_id(),
         wechat_holder_node: holder_node.as_deref(),
         remote: mesh.mesh.config.remote.role.is_some(),
     };
@@ -183,7 +183,7 @@ fn remote_status(
     let correlation = rpi_mesh_core::protocol::new_id();
     let intent = rpi_mesh_core::protocol::CommandIntent::new("status");
     let envelope = rpi_mesh_core::protocol::Envelope::command(
-        &mesh.node_id(),
+        mesh.node_id(),
         &mesh.name(),
         &target.node_id,
         intent,
@@ -199,12 +199,14 @@ fn remote_status(
         if now_i >= deadline {
             return None;
         }
-        let inbox = mesh.store().inbox(&mesh.node_id(), now_i, 32).ok()?;
+        let inbox = mesh.store().inbox(mesh.node_id(), now_i, 32).ok()?;
         for envelope in inbox {
             if envelope.kind == rpi_mesh_core::protocol::EnvelopeKind::Reply
                 && envelope.correlation.as_deref() == Some(correlation.as_str())
             {
-                let _ = mesh.store().ack_envelope(&envelope.id, &mesh.node_id(), now_i);
+                let _ = mesh
+                    .store()
+                    .ack_envelope(&envelope.id, mesh.node_id(), now_i);
                 let text = envelope.text.unwrap_or_default();
                 return Some(text);
             }
@@ -257,9 +259,11 @@ fn resolve_by_list(
 pub fn status_text(mesh: &Arc<Channel>, now: i64) -> String {
     // Facts come from the heartbeat-fed instances row (3s cadence): the same
     // data /instances shows, without spending a model turn.
-    let instance = mesh.store().get_instance(&mesh.node_id()).ok().flatten();
+    let instance = mesh.store().get_instance(mesh.node_id()).ok().flatten();
     let holder = mesh.lease_owner.holder("wechat").ok().flatten();
-    let mine = holder.as_ref().is_some_and(|h| h.owner_node == mesh.node_id());
+    let mine = holder
+        .as_ref()
+        .is_some_and(|h| h.owner_node == mesh.node_id());
     let mut lines = vec![format!("实例: {}", mesh.label())];
     if let Some(model) = instance.as_ref().and_then(|i| i.model.as_deref()) {
         lines.push(format!("模型: {model}"));
@@ -322,7 +326,7 @@ fn start_ctx<'a>(
         Some(arg) => arg.to_string(),
         None => mesh
             .store()
-            .get_instance(&mesh.node_id())
+            .get_instance(mesh.node_id())
             .ok()
             .flatten()
             .map(|v| v.cwd)
@@ -330,7 +334,7 @@ fn start_ctx<'a>(
     };
     rpi_mesh_core::instance_start::SpawnContext {
         store: store_dyn.clone(),
-        node_id: &mesh.node_id(),
+        node_id: mesh.node_id(),
         host: &mesh.mesh.host,
         cwd,
         spawn: &mesh.config().instance_spawn,
@@ -377,11 +381,7 @@ pub fn execute(mesh: &Arc<Channel>, command: WxCommand) -> Result<String, String
                         .ok_or_else(|| format!("没有编号为 {number} 的实例"))
                         .map_err(|e| e.to_string())?;
                     if target.node_id != mesh.node_id() {
-                        return crate::commands::forward_start(
-                            &mesh.mesh,
-                            target,
-                            &target.cwd,
-                        );
+                        return crate::commands::forward_start(&mesh.mesh, target, &target.cwd);
                     }
                     let store_dyn = Arc::clone(&mesh.store()) as Arc<dyn MeshStore>;
                     let spawn_ctx = start_ctx(mesh, Some(target.cwd.as_str()), &store_dyn);
@@ -400,19 +400,12 @@ pub fn execute(mesh: &Arc<Channel>, command: WxCommand) -> Result<String, String
                     if !executor_query.is_empty() && !dir.is_empty() {
                         let executor = mesh.mesh.resolve_target(executor_query)?;
                         if executor.node_id != mesh.node_id() {
-                            return crate::commands::forward_start(
-                                &mesh.mesh,
-                                &executor,
-                                dir,
-                            );
+                            return crate::commands::forward_start(&mesh.mesh, &executor, dir);
                         }
                         // Executor is self: local start with the dir.
                         let store_dyn = mesh.mesh.store_dyn();
                         let spawn_ctx = start_ctx(mesh, Some(dir), &store_dyn);
-                        return rpi_mesh_core::instance_start::start(
-                            &spawn_ctx,
-                            Some(dir),
-                        );
+                        return rpi_mesh_core::instance_start::start(&spawn_ctx, Some(dir));
                     }
                 }
             }
@@ -428,12 +421,9 @@ pub fn execute(mesh: &Arc<Channel>, command: WxCommand) -> Result<String, String
                 .store
                 .list_instances_alive(now, crate::mesh::ALIVE_MS)
                 .map_err(|e| e.to_string())?;
-            let target = crate::commands::resolve_target_by_list(
-                &instances,
-                &query,
-                &mesh.node_id(),
-            )
-            .map_err(|e| e.to_string())?;
+            let target =
+                crate::commands::resolve_target_by_list(&instances, &query, mesh.node_id())
+                    .map_err(|e| e.to_string())?;
             if target.node_id == mesh.node_id() {
                 return Err("不能用 /stop 停掉当前实例（先 /use 切走再停）".to_string());
             }

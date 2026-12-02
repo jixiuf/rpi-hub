@@ -463,10 +463,7 @@ impl Mesh {
     /// message logs at 1s, 2s, 5s, 15s, then every 30 s.
     pub fn record_error(&self, message: impl Into<String>) {
         let message = message.into();
-        let mut state = self
-            .error_log
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut state = self.error_log.lock().unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
         let (last_message, last_at, step) = &*state;
         let same = last_message.as_deref() == Some(message.as_str());
@@ -782,7 +779,12 @@ impl Mesh {
     /// thread, including `install()` on the host's init path — see the
     /// previous-load handling there). Joining stays in [`Self::stop_backends`].
     pub fn request_stop_backends(&self) {
-        if let Some(backend) = self.backend.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        if let Some(backend) = self
+            .backend
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+        {
             backend.request_stop();
         }
     }

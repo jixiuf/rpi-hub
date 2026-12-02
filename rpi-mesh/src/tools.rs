@@ -9,13 +9,13 @@
 
 use std::sync::Arc;
 
+use rpi_mesh_core::now_ms;
 use rpi_mesh_core::protocol::Envelope;
 use rpi_mesh_core::store::LeaseHolder;
-use rpi_mesh_core::now_ms;
 use rpi_plugin_sdk::callbacks::free_string;
 use rpi_plugin_sdk::handles::ToolHandles;
 use rpi_plugin_sdk::{
-    PluginApi, StableToolSchema, StepHandle, StepResult, StbString, ToolPartialCb,
+    PluginApi, StableToolSchema, StbString, StepHandle, StepResult, ToolPartialCb,
 };
 
 use crate::commands::spawn_ctx_from;
@@ -306,13 +306,11 @@ fn run_send(params: &str) -> Result<String, String> {
     let params = parse_params(params);
     let target = mesh.resolve_target(param_str(&params, "target")?)?;
     let text = param_str(&params, "text")?;
-    let envelope =
-        Envelope::text(&mesh.node_id, &mesh.name(), &target.node_id, text, now_ms())
-            .map_err(|e| e.to_string())?;
+    let envelope = Envelope::text(&mesh.node_id, &mesh.name(), &target.node_id, text, now_ms())
+        .map_err(|e| e.to_string())?;
     mesh.deliver(envelope)?;
     Ok(format!("已发送给 {}", target.label()))
 }
-
 
 rpi_plugin_sdk::execute_handler! {
     fn ask_execute(_call_id, params) {
@@ -347,7 +345,6 @@ fn run_ask(params: &str) -> Result<(String, i64), String> {
     Ok((correlation, (timeout as i64) * 1000))
 }
 
-
 rpi_plugin_sdk::execute_handler! {
     fn switch_execute(_call_id, params) {
         let outcome = run_switch(&params.to_string_lossy());
@@ -379,10 +376,7 @@ fn run_switch(params: &str) -> Result<String, String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .unwrap_or("wechat");
-    let admin = rpi_mesh_core::lease::LeaseAdmin::new(
-        mesh.store_dyn(),
-        mesh.config.lease.ttl_ms(),
-    );
+    let admin = rpi_mesh_core::lease::LeaseAdmin::new(mesh.store_dyn(), mesh.config.lease.ttl_ms());
     let generation = admin.assign_to(capability, &target, now_ms())?;
     Ok(describe_transfer(capability, &target.label(), generation))
 }
@@ -391,7 +385,11 @@ fn run_start(params: &str) -> Result<String, String> {
     let mesh = require_mesh()?;
     let params = parse_params(params);
     let dir = params.get("dir").and_then(|v| v.as_str()).map(str::trim);
-    match params.get("machine").and_then(|v| v.as_str()).map(str::trim) {
+    match params
+        .get("machine")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+    {
         Some(executor_query) if !executor_query.is_empty() => {
             // Cross-machine: forward to the executor instance.
             let executor = mesh.resolve_target(executor_query)?;
@@ -448,11 +446,16 @@ fn run_cmd(params: &str) -> Result<String, String> {
     }
     let target = mesh.resolve_target(target_query)?;
     if target.node_id == mesh.node_id {
-        let intent = rpi_mesh_core::protocol::CommandIntent::parse(command)
-            .map_err(|e| e.to_string())?;
+        let intent =
+            rpi_mesh_core::protocol::CommandIntent::parse(command).map_err(|e| e.to_string())?;
         return crate::intent::execute(&mesh, &intent);
     }
-    crate::commands::forward_intent(&mesh, &target, command, &format!("/cmd on {}", target.label()))
+    crate::commands::forward_intent(
+        &mesh,
+        &target,
+        command,
+        &format!("/cmd on {}", target.label()),
+    )
 }
 
 fn describe_transfer(capability: &str, label: &str, generation: i64) -> String {
