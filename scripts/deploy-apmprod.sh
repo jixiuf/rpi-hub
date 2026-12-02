@@ -4,9 +4,7 @@
 # processes — the user-owned "mesh-relay" tmux keepalive loop relaunches
 # them against the freshly installed dylib.
 #
-# The workspace pins rpi-plugin-sdk to a local path (the argument-suggester
-# PR, pi-rust#338); this script rewrites that path for the remote filesystem
-# after rsync, because rsync carries the local absolute path over.
+# The SDK comes from crates.io; no local-path rewrite is needed.
 set -euo pipefail
 
 HOST="${1:-apmprod}"
@@ -21,19 +19,11 @@ fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMOTE_HOME="$("${SSH[@]}" 'printf %s "$HOME"')"
 REMOTE_SRC="$REMOTE_HOME/repos/rpi-hub"
-REMOTE_PI_RUST="$REMOTE_HOME/repos/pi-rust"
 
 echo "==> syncing rpi-mesh source"
 rsync -az --delete --exclude target --exclude .git --exclude .rpi \
   --exclude '.hub-pr' \
   "$HERE/" "$HOST:$REMOTE_SRC/"
-
-echo "==> syncing patched rpi-plugin-sdk (PR #338)"
-rsync -az --exclude target \
-  ~/repos/pi-rust/crates/rpi-plugin-sdk "$HOST:$REMOTE_PI_RUST/crates/"
-
-echo "==> rewriting the SDK path for the remote filesystem"
-"${SSH[@]}" "sed -i 's|path = \"/Users/jixiuf/repos/pi-rust/crates/rpi-plugin-sdk\"|path = \"$REMOTE_PI_RUST/crates/rpi-plugin-sdk\"|' $REMOTE_SRC/Cargo.toml"
 
 echo "==> building release"
 "${SSH[@]}" "cd $REMOTE_SRC && cargo build --release -p rpi-mesh"
