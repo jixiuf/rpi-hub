@@ -98,7 +98,7 @@ cat >"$WORK/relay-config.json" <<EOF
   "version": 1,
   "instanceName": "$RELAY_NAME",
   "remote": {
-    "mode": "relay",
+    "role": "host",
     "relay": { "listen": "0.0.0.0:$RELAY_PORT", "tokenFile": "$HUB_TOKEN", "http": true }
   }
 }
@@ -150,7 +150,7 @@ cat >"$WORK/local/config.json" <<EOF
   "version": 1,
   "instanceName": "$LOCAL_NAME",
   "remote": {
-    "mode": "client",
+    "role": "guest",
     "relay": { "connect": "$REMOTE_IP:$RELAY_PORT", "tokenFile": "$WORK/local/relay-token", "http": true }
   }
 }

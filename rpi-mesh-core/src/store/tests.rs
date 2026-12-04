@@ -256,15 +256,11 @@ fn assign_hands_a_lease_to_a_target_and_fences_the_old_owner() {
     let (_dir, store) = file_store();
     let now = 1_000_000;
     store.claim_lease("wechat", "n1", "home", now, TTL).unwrap();
-    // The cursor (channel state) stays with the lease across the hand-off.
-    store.set_lease_cursor("wechat", "cursor-42");
     let generation = store
         .assign_lease("wechat", "n2", "models", now + 1, TTL)
         .unwrap();
     assert_eq!(generation, 2);
     assert!(!store.check_lease("wechat", "n1", 1, now + 2).unwrap());
-    // The new owner continues where the old one stopped — no replay.
-    assert_eq!(store.lease_cursor("wechat").as_deref(), Some("cursor-42"));
 
     // The target claims (same node): the generation holds.
     let claim = store
@@ -537,16 +533,11 @@ fn v1_database_migrates_to_v2_and_carries_channel_state() {
         .unwrap();
     }
 
-    // Open with the current code: migration must add the column without
-    // disturbing the lease row, and the state must be readable/writable.
+    // Open with the current code: migrations must normalize the lease row
+    // without disturbing it, and shared state must be readable/writable.
     let store = Store::open(&path).unwrap();
     let holder = store.lease_holder("wechat").unwrap().unwrap();
     assert_eq!(holder.generation, 3);
-    // The v1 row migrated with the DEFAULT '{}' — lease_cursor is None until
-    // the owner sets one (the state is encrypted at rest now).
-    assert_eq!(store.lease_cursor("wechat"), None);
-    store.set_lease_cursor("wechat", "c-42");
-    assert_eq!(store.lease_cursor("wechat").as_deref(), Some("c-42"));
 
     // Shared channel facts (credentials) live in their own table, encrypted.
     assert_eq!(store.channel_state("wechat:credentials"), None);

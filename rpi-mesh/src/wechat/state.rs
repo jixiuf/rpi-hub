@@ -91,21 +91,6 @@ pub fn set_disabled(dir: &Path, disabled: bool) -> Result<()> {
     Ok(())
 }
 
-/// `wechat/cursor.txt` — the getupdates cursor (write-failures are not fatal:
-/// dedupe by message id is the second line of defense).
-pub fn load_cursor(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(wechat_dir(dir).join("cursor.txt"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-pub fn save_cursor(dir: &Path, cursor: &str) {
-    let dir = wechat_dir(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("cursor.txt"), cursor);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,15 +135,6 @@ mod tests {
         assert!(is_disabled(&dir));
         set_disabled(&dir, false).unwrap();
         assert!(!is_disabled(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn cursor_round_trip() {
-        let dir = temp_dir();
-        assert!(load_cursor(&dir).is_none());
-        save_cursor(&dir, "cursor-1");
-        assert_eq!(load_cursor(&dir).as_deref(), Some("cursor-1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

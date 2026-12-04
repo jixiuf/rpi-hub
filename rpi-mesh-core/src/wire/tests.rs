@@ -138,6 +138,24 @@ fn relay_round_trips_presence_leases_and_mailbox() {
     let stats = relay.store.stats(now + 4).unwrap();
     assert_eq!(stats.instances, 1);
     assert_eq!(stats.leases, 1);
+
+    // Channel state round-trips over the wire: this is the path the wechat
+    // bridge uses for its runtime cursor/seen blob, so it must work for a
+    // guest instance exactly like it does locally.
+    assert_eq!(client.channel_state("wechat:runtime"), None);
+    client.set_channel_state(
+        "wechat:runtime",
+        &serde_json::json!({ "cursor": "c-9", "seen": { "m1": 42 } }),
+    );
+    let runtime = client.channel_state("wechat:runtime").unwrap();
+    assert_eq!(runtime["cursor"], "c-9");
+    assert_eq!(runtime["seen"]["m1"], 42);
+    // And it landed in the relay's own database (encrypted at rest).
+    let stored = relay
+        .store
+        .channel_state("wechat:runtime")
+        .expect("relay saw the write");
+    assert_eq!(stored["cursor"], "c-9");
 }
 
 #[test]

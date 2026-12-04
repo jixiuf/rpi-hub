@@ -107,18 +107,12 @@ pub trait MeshStore: Send + Sync + std::fmt::Debug {
         Ok(Some(view))
     }
 
-    /// Channel state carried with a lease (cursor etc. move atomically with
-    /// ownership). None when there is no lease row or no state.
+    /// Channel state (shared per-capability facts: credentials, the wechat
+    /// runtime cursor/seen blob). None when the key has no row.
     fn channel_state(&self, _capability: &str) -> Option<serde_json::Value> {
         None
     }
     fn set_channel_state(&self, _capability: &str, _state: &serde_json::Value) {}
-    /// Per-lease runtime state (cursor) — lives on the lease row, moves
-    /// atomically with ownership.
-    fn lease_cursor(&self, _capability: &str) -> Option<String> {
-        None
-    }
-    fn set_lease_cursor(&self, _capability: &str, _cursor: &str) {}
     /// Drop presence rows of same-host pids that are demonstrably dead
     /// (`kill(pid, 0)` fails). Only the local Store reaps; remote clients
     /// keep the no-op default (a foreign machine's pids are meaningless
@@ -173,12 +167,6 @@ impl MeshStore for Store {
     }
     fn set_channel_state(&self, capability: &str, state: &serde_json::Value) {
         Store::set_channel_state(self, capability, state)
-    }
-    fn lease_cursor(&self, capability: &str) -> Option<String> {
-        Store::lease_cursor(self, capability)
-    }
-    fn set_lease_cursor(&self, capability: &str, cursor: &str) {
-        Store::set_lease_cursor(self, capability, cursor)
     }
     /// Drop presence rows of same-host pids that are demonstrably dead
     /// (`kill(pid, 0)` fails). Only the local Store reaps; the default (and

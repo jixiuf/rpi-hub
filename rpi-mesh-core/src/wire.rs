@@ -1288,7 +1288,13 @@ impl MeshStore for RemoteStore {
     fn channel_state(&self, capability: &str) -> Option<serde_json::Value> {
         let params = serde_json::json!({ "capability": capability });
         let value = self.call(method::CHANNEL_STATE, params).ok()?;
-        Some(value)
+        // The serve side encodes "no row" as JSON null (Option<Value> → null);
+        // translate it back so remote and local stores honor the same contract.
+        if value.is_null() {
+            None
+        } else {
+            Some(value)
+        }
     }
 
     fn set_channel_state(&self, capability: &str, state: &serde_json::Value) {

@@ -219,7 +219,6 @@ fn spawn_bridge(mesh: &Arc<Channel>, credentials: &Credentials) -> Result<(), St
     let ctx = BridgeContext {
         client,
         user_id: credentials.user_id.clone(),
-        cursor: state::load_cursor(mesh.dir()).unwrap_or_default(),
         outbound: receiver,
     };
     let thread_mesh = Arc::clone(mesh);

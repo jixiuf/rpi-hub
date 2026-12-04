@@ -55,8 +55,7 @@ CREATE TABLE IF NOT EXISTS leases (
     owner_name  TEXT NOT NULL,
     generation  INTEGER NOT NULL,
     expires_at  INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL,
-    state_json  TEXT NOT NULL DEFAULT '{}'
+    updated_at  INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS envelopes (
@@ -86,7 +85,7 @@ CREATE TABLE IF NOT EXISTS channel_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// How the store is opened: a file (normal) or memory (tests).
 pub struct Store {
@@ -303,10 +302,11 @@ impl Store {
     fn ensure_schema(&self) -> Result<()> {
         let conn = self.conn.lock().expect("store mutex poisoned");
         conn.execute_batch(SCHEMA)?;
-        // v1 → v2: leases gained `state_json` (channel cursor and friends).
-        // CREATE TABLE IF NOT EXISTS does not alter an existing table, so
-        // migrate explicitly AFTER the (idempotent) create; re-running is a
-        // no-op and fresh databases already have the column.
+        // v1 → v2 added `leases.state_json`, v4 → v5 removed it again: the
+        // per-lease cursor replayed after release/prune (the column died with
+        // the lease row) and was unreachable for remote stores. The runtime
+        // cursor now lives in `channel_state["wechat:runtime"]`, which survives
+        // lease churn and round-trips over the wire. Drop the stale column.
         let has_state_json: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('leases') WHERE name = 'state_json'",
@@ -314,10 +314,8 @@ impl Store {
                 |row| row.get(0),
             )
             .unwrap_or(0);
-        if has_state_json == 0 {
-            conn.execute_batch(
-                "ALTER TABLE leases ADD COLUMN state_json TEXT NOT NULL DEFAULT '{}'",
-            )?;
+        if has_state_json != 0 {
+            conn.execute_batch("ALTER TABLE leases DROP COLUMN state_json")?;
         }
         // owner_epoch was a double-dylib artifact: each plugin load minted its
         // own epoch and the lease row fenced on it. The single-plugin mesh has
@@ -358,35 +356,6 @@ impl Store {
                 }
             }
         }
-        // v3 also switches state_json to encrypted-at-rest: re-encrypt any
-        // plaintext rows left by the previous layout (values that are valid
-        // base64 ciphertext stay untouched — GCM decryption would fail on
-        // '{' anyway, which is how plaintext is detected).
-        {
-            let rows: Vec<(String, String)> = {
-                let mut statement = conn
-                    .prepare("SELECT capability, state_json FROM leases WHERE state_json != ''")
-                    .unwrap();
-                let rows = statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })
-                    .unwrap();
-                rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
-            };
-            for (capability, state_json) in rows {
-                // Plaintext JSON starts with '{'; ciphertext starts with base64.
-                // Encrypt anything that is not already our ciphertext format.
-                let looks_encrypted = crate::secret::decrypt(&state_json).is_ok();
-                if !looks_encrypted {
-                    let encrypted = crate::secret::encrypt(&state_json);
-                    let _ = conn.execute(
-                        "UPDATE leases SET state_json = ?2 WHERE capability = ?1",
-                        rusqlite::params![capability, encrypted],
-                    );
-                }
-            }
-        }
         let found: Option<String> = conn
             .query_row(
                 "SELECT value FROM kv WHERE key='schema_version'",
@@ -409,6 +378,17 @@ impl Store {
                     return Err(MeshError::invalid(format!(
                         "mesh database schema is version {version}, this build understands {SCHEMA_VERSION}; upgrade rpi-mesh"
                     )));
+                }
+                // Migrations above may have reshaped the schema (e.g. v4 → v5
+                // dropped leases.state_json). Record the CURRENT version so a
+                // future version check catches an older build opening this
+                // database — its SQL would fail on the missing column anyway,
+                // but with an honest error instead of a confusing one.
+                if version < SCHEMA_VERSION {
+                    conn.execute(
+                        "UPDATE kv SET value = ?1 WHERE key = 'schema_version'",
+                        params![SCHEMA_VERSION.to_string()],
+                    )?;
                 }
             }
         }
@@ -708,8 +688,8 @@ impl Store {
                 let generation = 1;
                 let expires_at = now + ttl_ms;
                 tx.execute(
-                    "INSERT INTO leases(capability, owner_node, owner_name, generation, expires_at, updated_at, state_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}')",
+                    "INSERT INTO leases(capability, owner_node, owner_name, generation, expires_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![capability, node_id, node_name, generation, expires_at, now],
                 )?;
                 Claim::Granted {
@@ -888,13 +868,9 @@ impl Store {
             )
             .optional()?;
         let generation = existing.map(|generation| generation + 1).unwrap_or(1);
-        // The channel state (cursor) STAYS with the lease row: it moves with
-        // ownership, so the new owner continues exactly where the old one
-        // stopped — no replay of already-processed messages. (Forgetting to
-        // preserve it caused the duplicate-processing bug after every /use.)
         tx.execute(
-            r#"INSERT INTO leases(capability, owner_node, owner_name, generation, expires_at, updated_at, state_json)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}')
+            r#"INSERT INTO leases(capability, owner_node, owner_name, generation, expires_at, updated_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                ON CONFLICT(capability) DO UPDATE SET
                  owner_node = excluded.owner_node,
                  owner_name = excluded.owner_name,
@@ -905,46 +881,6 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(generation)
-    }
-
-    /// Channel state carried WITH the lease (`state_json` on the lease row):
-    /// the cursor moves atomically with ownership, so a hand-off can never
-    /// leave "new owner, old cursor" behind. Replaces the kv-based cursor
-    /// (kept below read-only for one release's migration).
-    /// Per-lease runtime state (the wechat cursor): lives on the lease row
-    /// so it moves atomically with ownership during a hand-off. Distinct
-    /// from `channel_state` (shared facts like credentials).
-    pub fn lease_cursor(&self, capability: &str) -> Option<String> {
-        let conn = self.conn.lock().expect("store mutex poisoned");
-        let text: String = conn
-            .query_row(
-                "SELECT state_json FROM leases WHERE capability = ?1",
-                params![capability],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten()?;
-        let decrypted = crate::secret::decrypt(&text).ok()?;
-        serde_json::from_str::<serde_json::Value>(&decrypted)
-            .ok()?
-            .get("cursor")
-            .and_then(|c| c.as_str())
-            .map(str::to_string)
-    }
-
-    pub fn set_lease_cursor(&self, capability: &str, cursor: &str) {
-        let state = serde_json::json!({ "cursor": cursor });
-        let Ok(text) = serde_json::to_string(&state) else {
-            return;
-        };
-        let text = crate::secret::encrypt(&text);
-        if let Ok(conn) = self.conn.lock() {
-            let _ = conn.execute(
-                "UPDATE leases SET state_json = ?2 WHERE capability = ?1",
-                params![capability, text],
-            );
-        }
     }
 
     /// Shared channel FACTS (e.g. published wechat credentials) — independent
@@ -1414,12 +1350,6 @@ impl MeshStore for SwitchableStore {
     }
     fn set_channel_state(&self, capability: &str, state: &serde_json::Value) {
         self.current().set_channel_state(capability, state)
-    }
-    fn lease_cursor(&self, capability: &str) -> Option<String> {
-        self.current().lease_cursor(capability)
-    }
-    fn set_lease_cursor(&self, capability: &str, cursor: &str) {
-        self.current().set_lease_cursor(capability, cursor)
     }
     fn reap_dead_local_instances(&self) -> Result<usize> {
         self.current().reap_dead_local_instances()

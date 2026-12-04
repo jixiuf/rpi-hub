@@ -4,7 +4,7 @@
 //! Loop (per tick, all on this thread):
 //! 1. liveness gate — the OwnerLoop (owner.rs) holds the lease and renews
 //!    it on its own clock; when it drops the flag, stop immediately.
-//! 2. `getupdates` long poll (cursor + `seen` dedupe in the mesh store).
+//! 2. `getupdates` long poll (cursor + persistent `seen` in the mesh store).
 //! 3. Authorized inbound routing (mirrors the reference implementation):
 //!    - text ⇒ notice + inject (with accumulated files/images batch)
 //!    - image ⇒ download, save, ack, start an 8s batch window
@@ -16,7 +16,7 @@
 //! errors back off; stale context_token (-2) requeues undelivered replies
 //! until the next inbound message refreshes it.
 
-use std::collections::HashSet;
+use crate::wechat::runtime::SeenGate;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,18 +99,13 @@ pub fn chunk_reply(text: &str) -> Vec<String> {
 }
 
 /// Filter: only messages from the bound user, deduped by message id.
-pub fn authorized_and_new(
-    msg: &ilink::Incoming,
-    user_id: &str,
-    seen: &mut HashSet<String>,
-) -> bool {
+/// The gate starts from the persisted seen set, so ids processed by a
+/// previous owner (or a previous process) are skipped here too.
+pub fn authorized_and_new(msg: &ilink::Incoming, user_id: &str, gate: &mut SeenGate) -> bool {
     if msg.from_user != user_id {
         return false;
     }
-    if msg.message_id.is_empty() {
-        return true;
-    }
-    seen.insert(msg.message_id.clone())
+    gate.insert(&msg.message_id, rpi_mesh_core::now_ms())
 }
 
 fn media_dir_of(mesh: &Channel) -> std::path::PathBuf {
@@ -354,22 +349,18 @@ async fn handle_video(mesh: Arc<Channel>, ctx: &BridgeContext, context_token: Op
 pub struct BridgeContext {
     pub client: IlinkClient,
     pub user_id: String,
-    pub cursor: String,
     pub outbound: std::sync::mpsc::Receiver<String>,
 }
 
 /// Run the bridge loop until the lease is lost, the session expires, or
 /// shutdown is requested.
 pub async fn run(mesh: Arc<Channel>, ctx: BridgeContext) -> StopReason {
-    // Shared cursor from the DB: a hand-off mid-poll never replays or splits
-    // messages, because whoever polls next continues from the advanced cursor.
-    let mut cursor = {
-        let from_state = mesh.store().lease_cursor("wechat");
-        from_state
-            .or((!ctx.cursor.is_empty()).then(|| ctx.cursor.clone()))
-            .unwrap_or_default()
-    };
-    let mut seen: HashSet<String> = HashSet::new();
+    // Runtime state (cursor + seen) from the shared store: a hand-off — or a
+    // crash+takeover — continues exactly where the previous owner stopped,
+    // because both cursor and seen ids survive lease churn and are reachable
+    // from remote stores.
+    let mut runtime = crate::wechat::runtime::load(&mesh).unwrap_or_default();
+    let mut seen = SeenGate::new(&runtime);
     let mut context_token: Option<String> = None;
     let mut typing_ticket: Option<String> = None;
     let mut pending_chunks: Vec<String> = Vec::new();
@@ -409,13 +400,14 @@ pub async fn run(mesh: Arc<Channel>, ctx: BridgeContext) -> StopReason {
         // immediately: the old owner exits at once and the cursor stays
         // put, so the new owner re-polls the same batch from the shared
         // cursor.
-        match abortable_get_updates(&mesh, &ctx.client, &cursor).await {
+        match abortable_get_updates(&mesh, &ctx.client, &runtime.cursor).await {
             Ok(page) => {
-                cursor = page.cursor;
-                {
-                    mesh.store().set_lease_cursor("wechat", &cursor);
-                }
-                crate::wechat::state::save_cursor(mesh.dir(), &cursor);
+                // The cursor must only be committed AFTER every message of the
+                // page is delivered and the seen ids are persisted. During the
+                // page, `record_seen` keeps writing the PREVIOUS cursor, so a
+                // mid-page crash hands the batch — with its already-seen ids —
+                // to the next owner (re-delivery), never past it (loss).
+                let page_cursor = page.cursor.clone();
                 for raw in &page.msgs {
                     let Some(incoming) = ilink::normalize_msg(raw) else {
                         continue;
@@ -423,12 +415,27 @@ pub async fn run(mesh: Arc<Channel>, ctx: BridgeContext) -> StopReason {
                     if !authorized_and_new(&incoming, &ctx.user_id, &mut seen) {
                         continue;
                     }
+                    let message_id = incoming.message_id.clone();
                     if !incoming.context_token.is_empty() {
                         context_token = Some(incoming.context_token.clone());
                         mesh.set_context_token(Some(&incoming.context_token));
                     }
                     deliver(&mesh, &ctx, incoming, context_token.as_deref(), &mut batch).await;
+                    // Persist AFTER delivery (at-least-once: a crash between
+                    // delivery and this write can only ever cause a re-delivery
+                    // by the next owner, never a silent loss).
+                    crate::wechat::runtime::record_seen(
+                        &mesh,
+                        &mut runtime,
+                        &message_id,
+                        rpi_mesh_core::now_ms(),
+                    );
                 }
+                // Page-end commit: the new cursor plus the seen ids, one
+                // encrypted write. Pruning first keeps the blob bounded.
+                runtime.cursor = page_cursor;
+                crate::wechat::runtime::prune_seen(&mut runtime, rpi_mesh_core::now_ms());
+                crate::wechat::runtime::save(&mesh, &runtime);
             }
             Err(IlinkError::Cancelled) => {
                 crate::wechat::channel::log(

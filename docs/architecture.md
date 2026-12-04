@@ -38,16 +38,19 @@ instances(node_id PK, name, host, pid, cwd, session_id, title, model, role,
           busy, epoch, started_at, last_seen,
           channels)  UNIQUE(name, host)     -- channels: 实例可服务的通道能力（JSON）
 leases(capability PK, owner_node, owner_name, generation,
-       expires_at, updated_at, state_json)  -- state_json: 随租约走的运行态（cursor，加密）
+       expires_at, updated_at)               -- 纯锁语义：无 per-lease 运行态
 envelopes(id PK, to_node, from_node, from_name, kind, payload, correlation,
           created_at, expires_at, acked_at) -- payload: 整体 AES-256-GCM 加密
-channel_state(capability PK, state_json)    -- 共享通道事实（微信凭据，加密）
+channel_state(capability PK, state_json)    -- 共享通道状态（凭据、wechat:runtime，加密）
 seen(id PK, ts)
 kv(key PK, value)
 ```
 
 - `payload` 与 `channel_state.state_json` 落盘前 AES-256-GCM 加密；密钥在 DB 之外
   （`RPI_MESH_SECRET` env 或 `<mesh 目录>/secret.key`，0600，全网一致）。
+- 微信防重放运行态存在 `channel_state["wechat:runtime"]`（cursor + 最近消息 id，加密）：
+  随旧 owner 的 release/prune 存活、远程 store 可达；旧 owner 长轮询与接管的竞态由
+  seen 集合兜底（先交付后记账，at-least-once）。
 
 - `node_id = sha256(host ‖ cwd ‖ pid)[..16]`：**同一进程内跨 `/reload` 不变**（pid/cwd 不变），
   重启即变——正好满足租约对「进程重启后换新身份」的要求。
